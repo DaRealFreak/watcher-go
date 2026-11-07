@@ -30,7 +30,7 @@ func walkSchema(schema any) []fieldInfo {
 }
 
 func walkType(t reflect.Type, prefix string, out *[]fieldInfo) {
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t.Kind() != reflect.Struct {
@@ -48,7 +48,7 @@ func walkType(t reflect.Type, prefix string, out *[]fieldInfo) {
 			key = prefix + "." + tag
 		}
 		ft := field.Type
-		if ft.Kind() == reflect.Ptr {
+		if ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
 		}
 		// Recurse only into anonymous inline structs (groupings). Named struct

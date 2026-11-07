@@ -1,9 +1,73 @@
 package browserlogin
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/DaRealFreak/watcher-go/internal/chrome"
 )
+
+// The live login page embeds challenge text even when the login form is usable.
+// Exercise the actual JavaScript in a browser so hidden markup cannot be mistaken
+// for a rendered block page.
+func TestPageStateDetectsOnlyVisibleBlockText(t *testing.T) {
+	if testing.Short() {
+		t.Skip("launches a browser")
+	}
+	if _, err := chrome.Find(""); err != nil {
+		t.Skipf("no browser available: %v", err)
+	}
+
+	const message = "Access to this page has been denied"
+	const passwordForm = `<form action="/_sisu/do/signin"><input name="password" type="password"></form>`
+	cases := []struct {
+		name        string
+		html        string
+		blocked     bool
+		hasPassword bool
+	}{
+		{"script", passwordForm + `<script>window.challengeText = "` + message + `";</script>`, false, true},
+		{"template", passwordForm + `<template><h1>` + message + `</h1></template>`, false, true},
+		{"hidden", passwordForm + `<div style="display:none">` + message + `</div>`, false, true},
+		{"visible", `<h1>` + message + `</h1>`, true, false},
+		{"visible_overlay", passwordForm + `<div>` + message + `</div>`, true, true},
+		{"visible_after_summary", `<p>` + strings.Repeat("intro ", 100) + `</p><h1>` + message + `</h1>`, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte("<!doctype html><html><body>" + tc.html + "</body></html>"))
+			}))
+			defer srv.Close()
+
+			session, err := chrome.NewSession(chrome.SessionOptions{
+				Headless: true, InitialURL: srv.URL, Timeout: 15 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+
+			var state pageState
+			if err = session.Eval(pageStateExpr, &state); err != nil {
+				t.Fatal(err)
+			}
+			if state.Blocked != tc.blocked {
+				t.Errorf("Blocked = %v, want %v (visible text: %q)", state.Blocked, tc.blocked, state.Text)
+			}
+			if state.HasPassword != tc.hasPassword {
+				t.Errorf("HasPassword = %v, want %v", state.HasPassword, tc.hasPassword)
+			}
+			if err = checkState(state, "username"); (err != nil) != tc.blocked {
+				t.Errorf("checkState error = %v, want blocked = %v", err, tc.blocked)
+			}
+		})
+	}
+}
 
 func TestFillExprsEscapeCredentials(t *testing.T) {
 	// credentials with quotes/backslashes/newlines must not break the JS expression

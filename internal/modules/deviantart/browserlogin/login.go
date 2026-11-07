@@ -247,6 +247,7 @@ const submitFormFunc = `(() => {
 // cookie only carries a username once the session is authenticated.
 const pageStateExpr = `(() => {
   const match = decodeURIComponent(document.cookie).match(/username":"([^"]*)"/);
+  const text = (document.body ? document.body.innerText || '' : '').trim();
   // DeviantArt renders the reason as plain text next to the field it belongs to
   const error = [...document.querySelectorAll('p, span, div, label')]
     .map(el => (el.textContent || '').trim())
@@ -256,10 +257,12 @@ const pageStateExpr = `(() => {
     .sort((a, b) => a.length - b.length)[0] || '';
   return {
     url: location.href,
-    blocked: document.documentElement.innerHTML.includes('Access to this page has been denied'),
+    // The normal login page also embeds this message in hidden challenge markup.
+    // Only a rendered message indicates that the page is actually blocked.
+    blocked: text.includes('Access to this page has been denied'),
     hasPassword: !!document.querySelector("input[name='password']"),
     loggedInAs: match ? match[1] : '',
     error: error,
-    text: (document.body ? document.body.innerText || '' : '').trim().slice(0, 400),
+    text: text.slice(0, 400),
   };
 })()`
