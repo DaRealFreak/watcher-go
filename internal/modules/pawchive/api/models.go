@@ -55,11 +55,12 @@ type Post struct {
 	Published   CustomTime   `json:"published"`
 	Added       CustomTime   `json:"added"`
 	Edited      CustomTime   `json:"edited"`
-	// HasFull is false while the post's full-resolution files have not been
-	// archived to the file host yet. pawchive (a kemono successor) then renders a
-	// "haven't archived this post yet" CTA and only serves a downscaled thumbnail;
-	// fetching the full file 404s. PreviewState is "pending" in that state and
-	// "scraped" once imported.
+	// HasFull is false while pawchive (a kemono successor) renders its "haven't
+	// archived this post yet" CTA. It is a post-level hint only and does not say
+	// where a single file lives: has_full posts list preview-only files and
+	// un-archived posts list permanently stored ones. The per-file fields on File
+	// and Attachment decide that; HasFull only covers entries carrying neither.
+	// PreviewState is "pending" until the post is imported, then "scraped".
 	HasFull      bool   `json:"has_full"`
 	PreviewState string `json:"preview_state"`
 }
@@ -70,15 +71,30 @@ type Embed struct {
 	Description *string `json:"description"`
 }
 
+// File is the post's main file. Besides name+path it says where the full file
+// can be fetched:
+//   - Server set: stored permanently on that node; file.pawchive.pw/data/<path>
+//     redirects there.
+//   - PreviewOnly with TempURL: the full file is only served through a signed
+//     link (t<n>.pawchive.pw/f/...?e=<unix expiry>&s=<signature>) for a few hours
+//     after the API response was generated.
+//   - PreviewOnly alone: only the img.pawchive.pw thumbnail exists; the file
+//     host 404s.
 type File struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	PreviewOnly bool   `json:"preview_only"`
+	TempURL     string `json:"temp_url"`
+	Server      string `json:"server"`
 }
 
-// Attachment carries only name+path; pawchive has no per-file CDN server hint.
+// Attachment has the same shape and storage fields as File.
 type Attachment struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	PreviewOnly bool   `json:"preview_only"`
+	TempURL     string `json:"temp_url"`
+	Server      string `json:"server"`
 }
 
 type Comment struct {

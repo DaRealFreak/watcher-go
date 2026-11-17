@@ -1,13 +1,196 @@
 package pawchive
 
 import (
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/url"
+	"path"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
+	watcherHttp "github.com/DaRealFreak/watcher-go/internal/http"
 	"github.com/DaRealFreak/watcher-go/internal/models"
 	"github.com/DaRealFreak/watcher-go/internal/modules/pawchive/api"
+	fhttp "github.com/bogdanfinn/fhttp"
 	"github.com/spf13/viper"
 )
+
+// fakeDownload is one DownloadFile call: the saved file's name and its source.
+type fakeDownload struct {
+	fileName string
+	uri      string
+}
+
+// fakeSession serves scripted API responses and records downloads, so downloadPost
+// runs end to end without the network. Unscripted URLs answer 404, which is what
+// the comments endpoint returns for a post without comments. Any other session
+// method panics (embedded nil interface) to surface unexpected usage.
+type fakeSession struct {
+	watcherHttp.TlsClientSessionInterface
+	responses map[string]string
+	requests  []string
+	downloads []fakeDownload
+}
+
+func (f *fakeSession) Do(req *fhttp.Request, _ ...watcherHttp.TlsClientErrorHandler) (*fhttp.Response, error) {
+	uri := req.URL.String()
+	f.requests = append(f.requests, uri)
+
+	body, scripted := f.responses[uri]
+	if !scripted {
+		return &fhttp.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(""))}, nil
+	}
+
+	return &fhttp.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func (f *fakeSession) DownloadFile(filepath string, uri string, _ ...watcherHttp.TlsClientErrorHandler) error {
+	f.downloads = append(f.downloads, fakeDownload{fileName: path.Base(filepath), uri: uri})
+
+	return nil
+}
+
+func newDownloadTestModule(responses map[string]string) (*pawchive, *fakeSession) {
+	fake := &fakeSession{responses: responses}
+
+	m := NewBareModule().ModuleInterface.(*pawchive)
+	m.Session = fake
+	m.baseUrl, _ = url.Parse(baseURL)
+	m.api = api.NewClient(baseURL, fake)
+
+	return m, fake
+}
+
+func mustPost(t *testing.T, raw string) api.Post {
+	t.Helper()
+
+	var post api.Post
+	if err := json.Unmarshal([]byte(raw), &post); err != nil {
+		t.Fatalf("unmarshal post fixture: %v", err)
+	}
+
+	return post
+}
+
+// mixedStoragePostJSON mirrors a real /posts entry (ids, names and hashes
+// replaced). has_full is true, yet only pack.zip is stored permanently: the cover
+// is served through a signed temp link (listed again in attachments without one),
+// page1.png and clip.mp4 exist as previews only.
+func mixedStoragePostJSON(tempExpiry int64, signature string) string {
+	return fmt.Sprintf(`{
+		"id":"5678","user":"1234","service":"patreon","title":"Title","content":"<p>text</p>","embed":{},
+		"shared_file":false,"added":"2026-07-30T16:00:00","published":"2026-07-30T15:03:46","edited":"2026-07-30T15:03:46",
+		"file":{"name":"cover.jpg","path":"/b3/cd/b3cd.jpg","preview_only":true,
+			"temp_url":"https://t3.pawchive.pw/f/5981dbed80513b3e/cover.jpg?e=%d&s=%s",
+			"temp_expires":"2026-11-25T00:00:00+00:00"},
+		"attachments":[
+			{"name":"cover.jpg","path":"/b3/cd/b3cd.jpg","preview_only":true},
+			{"name":"pack.zip","path":"/181/c3/81c3.zip","server":"https://n2.pawchive.pw"},
+			{"name":"page1.png","path":"/e1/0e/e10e.png","preview_only":true},
+			{"name":"clip.mp4","path":"/d8/2c/d82c.mp4","preview_only":true}
+		],
+		"poll":null,"captions":null,"tags":["tag"],"origin":"import","preview_state":"scraped",
+		"has_full":true,"detail_fetched":true,"next":"5677","prev":"5679"}`, tempExpiry, signature)
+}
+
+const (
+	testPostCommentsURL = "https://pawchive.pw/api/v1/patreon/user/1234/post/5678/comments"
+	testPostDetailURL   = "https://pawchive.pw/api/v1/patreon/user/1234/post/5678"
+)
+
+// TestDownloadPost_perFileStorage is the regression test for the reported 404: a
+// has_full post whose cover is preview_only made the module request the permanent
+// file host, which 404s and failed the whole parse. Where a file lives is decided
+// per file - temp link, permanent storage, or thumbnail only - not by has_full.
+func TestDownloadPost_perFileStorage(t *testing.T) {
+	m, fake := newDownloadTestModule(nil)
+	expiry := time.Now().Add(6 * time.Hour).Unix()
+	post := mustPost(t, mixedStoragePostJSON(expiry, "valid"))
+	item := &models.TrackedItem{URI: "https://pawchive.pw/patreon/user/1234"}
+
+	if err := m.downloadPost(item, post); err != nil {
+		t.Fatalf("downloadPost: %v", err)
+	}
+
+	tempURL := fmt.Sprintf("https://t3.pawchive.pw/f/5981dbed80513b3e/cover.jpg?e=%d&s=valid", expiry)
+	want := []fakeDownload{
+		{"5678_1_cover.jpg", tempURL},
+		// the duplicate entry has no link of its own but is the same stored file
+		{"5678_2_cover.jpg", tempURL},
+		{"5678_3_pack.zip", "https://file.pawchive.pw/data/181/c3/81c3.zip?f=pack.zip"},
+		{"5678_4_thumbnail_page1.png", "https://img.pawchive.pw/thumbnail/data/e1/0e/e10e.png"},
+		// clip.mp4 is preview_only without a thumbnail fallback: skipped
+	}
+	if !reflect.DeepEqual(fake.downloads, want) {
+		t.Errorf("downloads = %+v\nwant        %+v", fake.downloads, want)
+	}
+
+	// a temp link that is still valid must not cost an extra API request
+	if wantRequests := []string{testPostCommentsURL}; !reflect.DeepEqual(fake.requests, wantRequests) {
+		t.Errorf("api requests = %v, want %v", fake.requests, wantRequests)
+	}
+}
+
+// TestDownloadPost_refreshesExpiredTempLink covers a long download queue: every
+// post of a user is listed before the first download, so a temp link can pass its
+// signature expiry before its post is reached. The post is then fetched again
+// and the fresh link is used.
+func TestDownloadPost_refreshesExpiredTempLink(t *testing.T) {
+	freshExpiry := time.Now().Add(6 * time.Hour).Unix()
+	m, fake := newDownloadTestModule(map[string]string{
+		testPostDetailURL: mixedStoragePostJSON(freshExpiry, "fresh"),
+	})
+	post := mustPost(t, mixedStoragePostJSON(time.Now().Add(-time.Minute).Unix(), "stale"))
+	item := &models.TrackedItem{URI: "https://pawchive.pw/patreon/user/1234"}
+
+	if err := m.downloadPost(item, post); err != nil {
+		t.Fatalf("downloadPost: %v", err)
+	}
+
+	if len(fake.downloads) < 2 {
+		t.Fatalf("expected the cover and its duplicate to be downloaded, got %+v", fake.downloads)
+	}
+	freshURL := fmt.Sprintf("https://t3.pawchive.pw/f/5981dbed80513b3e/cover.jpg?e=%d&s=fresh", freshExpiry)
+	for _, download := range fake.downloads[:2] {
+		if download.uri != freshURL {
+			t.Errorf("%s downloaded from %q, want the refreshed link %q", download.fileName, download.uri, freshURL)
+		}
+	}
+
+	// one refresh serves every file of the post
+	if wantRequests := []string{testPostCommentsURL, testPostDetailURL}; !reflect.DeepEqual(fake.requests, wantRequests) {
+		t.Errorf("api requests = %v, want %v", fake.requests, wantRequests)
+	}
+}
+
+// TestFileDownloadTarget_hostedFileInUnarchivedPost: has_full=false posts still
+// list permanently stored files (they carry a server). Those must be downloaded
+// in full; the thumbnail is only for files whose full version is not available.
+func TestFileDownloadTarget_hostedFileInUnarchivedPost(t *testing.T) {
+	m := &pawchive{}
+	m.baseUrl, _ = url.Parse("https://pawchive.pw")
+
+	post := mustPost(t, `{"id":"1","has_full":false,"preview_state":"scraped","file":{},"attachments":[
+		{"name":"full.png","path":"/1aa/bb/full.png","server":"https://n4.pawchive.pw"},
+		{"name":"lost.png","path":"/cc/dd/lost.png","preview_only":true}]}`)
+	links := m.getDownloadLinks(&post)
+	if len(links) != 2 {
+		t.Fatalf("expected 2 links, got %d", len(links))
+	}
+
+	gotURL, gotThumb, gotSkip := m.fileDownloadTarget(&post, links[0], "full.png")
+	if gotURL != "https://file.pawchive.pw/data/1aa/bb/full.png?f=full.png" || gotThumb || gotSkip {
+		t.Errorf("hosted file: url = %q, isThumbnail = %v, skip = %v; want the full file", gotURL, gotThumb, gotSkip)
+	}
+
+	gotURL, gotThumb, gotSkip = m.fileDownloadTarget(&post, links[1], "lost.png")
+	if gotURL != "https://img.pawchive.pw/thumbnail/data/cc/dd/lost.png" || !gotThumb || gotSkip {
+		t.Errorf("preview-only file: url = %q, isThumbnail = %v, skip = %v; want the thumbnail", gotURL, gotThumb, gotSkip)
+	}
+}
 
 func TestGetDownloadLinks(t *testing.T) {
 	m := &pawchive{}

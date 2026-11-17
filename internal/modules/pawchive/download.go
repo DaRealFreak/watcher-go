@@ -5,7 +5,9 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
+	"time"
 
 	"log/slog"
 
@@ -71,20 +73,111 @@ func (m *pawchive) buildThumbnailURL(item *models.DownloadQueueItem, fileName st
 	return fmt.Sprintf("%s/thumbnail/data/%s", imageHost, strings.TrimLeft(dataPath, "/"))
 }
 
+// fileStorage is what the API reports about one stored file, merged across every
+// entry of the post sharing its path: post.file is usually repeated in
+// attachments, and only one of the copies carries the temp link.
+type fileStorage struct {
+	hosted      bool   // stored permanently (the entry names its server)
+	previewOnly bool   // no permanent full file
+	tempURL     string // signed, expiring link to the full file
+}
+
+// storageOf looks up how the file stored under dataPath (as returned by
+// extractDataPath) can be fetched. The zero value means the post has no entry
+// with storage details for it, e.g. an inline image.
+func storageOf(post *api.Post, dataPath string) (storage fileStorage) {
+	if dataPath == "" {
+		return storage
+	}
+
+	merge := func(entryPath string, previewOnly bool, tempURL, server string) {
+		if strings.TrimLeft(entryPath, "/") != dataPath {
+			return
+		}
+		storage.hosted = storage.hosted || server != ""
+		storage.previewOnly = storage.previewOnly || previewOnly
+		if storage.tempURL == "" {
+			storage.tempURL = tempURL
+		}
+	}
+
+	merge(post.File.Path, post.File.PreviewOnly, post.File.TempURL, post.File.Server)
+	for _, a := range post.Attachments {
+		merge(a.Path, a.PreviewOnly, a.TempURL, a.Server)
+	}
+
+	return storage
+}
+
+// tempLinkRefreshMargin is how close to its expiry a signed temp link is no
+// longer used and a fresh one is requested instead.
+const tempLinkRefreshMargin = 5 * time.Minute
+
+// tempLinkExpiry reads the unix expiry ("e") a signed temp link carries.
+func tempLinkExpiry(tempURL string) (expiry time.Time, ok bool) {
+	parsed, err := url.Parse(tempURL)
+	if err != nil {
+		return expiry, false
+	}
+
+	seconds, err := strconv.ParseInt(parsed.Query().Get("e"), 10, 64)
+	if err != nil {
+		return expiry, false
+	}
+
+	return time.Unix(seconds, 0), true
+}
+
+// refreshExpiringTempLink fetches the post again when the temp link of item is
+// about to expire. Temp links are signed when the API response is generated and
+// stay valid for a few hours, but all posts of a user are listed before the first
+// download, so a long queue can outlive the links it was listed with.
+func (m *pawchive) refreshExpiringTempLink(post *api.Post, item *models.DownloadQueueItem) error {
+	tempURL := storageOf(post, extractDataPath(item.FileURI)).tempURL
+	if tempURL == "" {
+		return nil
+	}
+
+	expiry, ok := tempLinkExpiry(tempURL)
+	if !ok || time.Until(expiry) > tempLinkRefreshMargin {
+		return nil
+	}
+
+	fresh, err := m.api.GetPostDetails(post.Service, post.User, post.ID)
+	if err != nil {
+		return fmt.Errorf("failed to refresh expired temp links: %w", err)
+	}
+	post.File, post.Attachments, post.HasFull = fresh.File, fresh.Attachments, fresh.HasFull
+
+	return nil
+}
+
 // fileDownloadTarget decides how to fetch a single file of a post, returning the
 // URL to download, whether that URL is a downscaled thumbnail, and whether the
 // file should be skipped entirely.
 //
-// When a post's full-res files are not archived yet (has_full=false), the file
-// host doesn't reliably 404 - it often returns 504 (gateway timeout), which would
-// fatal the whole parse. Since the API already tells us the full file is missing,
-// we never request it: images fall back to the img.pawchive.pw thumbnail and
-// non-image files (e.g. .rar) are skipped, mirroring the site's "Missing N
-// full-res photos, M files" state. Archived posts, and files not hosted on
-// pawchive's own file host (external inline images, which has_full does not
-// govern), are downloaded directly.
+// The full file is downloaded whenever the API says it is available: through its
+// temp link, or from the file host when it is stored permanently. The thumbnail
+// is only a fallback for files whose full version is not available (preview_only
+// without a temp link): requesting those from the file host 404s - or 504s, for
+// posts that are not archived at all - which would fail the whole parse. Images
+// then fall back to the img.pawchive.pw thumbnail and non-image files (e.g. .rar)
+// are skipped, mirroring the site's "Missing N full-res photos, M files" state.
+//
+// Entries without storage details fall back to the post-level has_full flag.
+// Files not hosted on pawchive's own file host (external inline images) are
+// always downloaded directly.
 func (m *pawchive) fileDownloadTarget(post *api.Post, item *models.DownloadQueueItem, fileName string) (downloadURL string, isThumbnail, skip bool) {
-	if post.HasFull || extractDataPath(item.FileURI) == "" {
+	dataPath := extractDataPath(item.FileURI)
+	if dataPath == "" {
+		return item.FileURI, false, false
+	}
+
+	storage := storageOf(post, dataPath)
+	if storage.tempURL != "" {
+		return storage.tempURL, false, false
+	}
+	if storage.hosted || (post.HasFull && !storage.previewOnly) {
 		return item.FileURI, false, false
 	}
 
@@ -246,19 +339,23 @@ func (m *pawchive) downloadPost(item *models.TrackedItem, post api.Post) error {
 			continue
 		}
 
+		if err := m.refreshExpiringTempLink(&post, downloadItem); err != nil {
+			return err
+		}
+
 		downloadURL, isThumbnail, skip := m.fileDownloadTarget(&post, downloadItem, fileName)
 		if skip {
 			slog.Warn(fmt.Sprintf(
-				"post \"%s\" is not archived yet (has_full=false) and file \"%s\" has no thumbnail fallback, skipping file",
-				webUrl, downloadItem.FileURI), "module", m.Key)
+				"full file \"%s\" of post \"%s\" is not archived and has no thumbnail fallback, skipping file",
+				downloadItem.FileURI, webUrl), "module", m.Key)
 			continue
 		}
 
 		namePart := fileName
 		if isThumbnail {
 			slog.Warn(fmt.Sprintf(
-				"post \"%s\" is not archived yet (has_full=false); saving thumbnail \"%s\" as degraded fallback for full file \"%s\"",
-				webUrl, downloadURL, downloadItem.FileURI), "module", m.Key)
+				"full file \"%s\" of post \"%s\" is not archived; saving thumbnail \"%s\" as degraded fallback",
+				downloadItem.FileURI, webUrl, downloadURL), "module", m.Key)
 			namePart = "thumbnail_" + fileName
 		}
 
