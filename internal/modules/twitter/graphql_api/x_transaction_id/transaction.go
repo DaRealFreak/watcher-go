@@ -227,7 +227,8 @@ func (h *XTransactionIdHandler) getAnimationKey(doc *goquery.Document) (string, 
 //   - extracts the "d" attribute, strips the leading "M ...", splits on "C"
 //   - pulls out numbers into [][]int
 func (h *XTransactionIdHandler) get2DArray(doc *goquery.Document) ([][]int, error) {
-	frames := doc.Find(`[id^="loading-x-anim"]`)
+	// only the <svg> frames: x-web also has <style id="loading-x-anim-css"> and <div id="loading-x-anim-svgs">
+	frames := doc.Find(`svg[id^="loading-x-anim"]`)
 	if frames.Length() == 0 {
 		return nil, fmt.Errorf("no loading-x-anim frames found")
 	}
@@ -471,9 +472,8 @@ func (h *XTransactionIdHandler) handleMigration() (*goquery.Document, error) {
 	return doc, nil
 }
 
-// getIndices scrapes the ondemand token from the home page doc,
-// fetches the corresponding JS, and returns the first index (row)
-// and the rest as key-byte indices.
+// getIndices locates the script with the x-client-transaction-id code (see findTransactionScriptURLs),
+// fetches it and returns the first index (row) and the rest as key-byte indices.
 func (h *XTransactionIdHandler) getIndices(homeDoc *goquery.Document) (int, []int, error) {
 	// serialize doc to HTML
 	html, err := homeDoc.Html()
@@ -481,59 +481,47 @@ func (h *XTransactionIdHandler) getIndices(homeDoc *goquery.Document) (int, []in
 		return 0, nil, fmt.Errorf("couldn't serialize home page: %w", err)
 	}
 
-	// extract token via indirect key lookup:
-	// the chunk map changed from "ondemand.s":"hash" to key:"ondemand.s",...,key:"hash"
-	// 1) find the obfuscated key before "ondemand.s" (between "," and ":")
-	// 2) search forward from "ondemand.s" for that key's hash value
-	ondemandKeyRe := regexp.MustCompile(`,([^,:]+):"ondemand\.s"`)
-	keyMatch := ondemandKeyRe.FindStringSubmatch(html)
-	if keyMatch == nil {
-		return 0, nil, fmt.Errorf("couldn't find ondemand.s key in homepage")
-	}
-	ondemandKey := keyMatch[1]
-
-	ondemandPos := strings.Index(html, `"ondemand.s"`)
-	valueRe := regexp.MustCompile(regexp.QuoteMeta(ondemandKey) + `:"(\w+)"`)
-	valueMatch := valueRe.FindStringSubmatch(html[ondemandPos:])
-	if valueMatch == nil {
-		return 0, nil, fmt.Errorf("couldn't find ondemand hash value")
-	}
-	token := valueMatch[1]
-
-	// fetch the JS
-	jsURL := fmt.Sprintf("https://abs.twimg.com/responsive-web/client-web/ondemand.s.%sa.js", token)
-	resp, err := h.get(jsURL)
+	candidates, err := findTransactionScriptURLs(html, h.fetchText)
 	if err != nil {
-		return 0, nil, fmt.Errorf("error fetching ondemand file: %w", err)
+		return 0, nil, err
+	}
+
+	var lastErr error
+	for _, jsURL := range candidates {
+		jsText, fetchErr := h.fetchText(jsURL)
+		if fetchErr != nil {
+			lastErr = fmt.Errorf("error fetching transaction script: %w", fetchErr)
+			continue
+		}
+
+		rowIndex, keyByteIndices, parseErr := h.parseIndices(jsText)
+		if parseErr != nil {
+			lastErr = parseErr
+			continue
+		}
+
+		return rowIndex, keyByteIndices, nil
+	}
+
+	return 0, nil, lastErr
+}
+
+// fetchText fetches the passed URL and returns the response body
+func (h *XTransactionIdHandler) fetchText(requestURL string) (string, error) {
+	resp, err := h.get(requestURL)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("unexpected status code %d for %s", resp.StatusCode, requestURL)
 	}
 
 	body, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
 	if err != nil {
-		return 0, nil, fmt.Errorf("error reading ondemand response: %w", err)
-	}
-	jsText := string(body)
-
-	// find all "(x[NN], 16)" matches
-	matches := h.indicesRegex.FindAllStringSubmatch(jsText, -1)
-	if len(matches) == 0 {
-		return 0, nil, fmt.Errorf("couldn't get KEY_BYTE indices")
+		return "", fmt.Errorf("error reading response of %s: %w", requestURL, err)
 	}
 
-	// convert to ints
-	keyByteIndices := make([]int, len(matches))
-	for i, sub := range matches {
-		idx, convErr := strconv.Atoi(sub[1])
-		if convErr != nil {
-			return 0, nil, fmt.Errorf("invalid index %q: %w", sub[1], convErr)
-		}
-		keyByteIndices[i] = idx
-	}
-
-	if len(keyByteIndices) < 2 {
-		return 0, nil, fmt.Errorf("not enough key byte indices")
-	}
-
-	// the first element is rowIndex, the rest are keyByteIndices
-	return keyByteIndices[0], keyByteIndices[1:], nil
+	return string(body), nil
 }
