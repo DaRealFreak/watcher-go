@@ -387,6 +387,18 @@ go test ./...
 golangci-lint run
 ```
 
+### Twitter/X: never send invalid transaction ids
+
+X treats a wrong `x-client-transaction-id` as a bot signal and **suspends the account** that sent it, often
+within minutes. When working on the twitter module:
+
+- never send a request with a deliberately invalid (or untested) transaction id using a real `auth_token`,
+  not even a single one to reproduce a bug
+- verify changes to `internal/modules/twitter/graphql_api/x_transaction_id` offline: the unit tests compare
+  the generated values against values captured from the real browser client
+- if a live check is unavoidable, use a guest token or an account you can afford to lose, never the one from
+  your configuration
+
 Want to contribute? Great!
 I'm always glad hearing about bugs or pull requests.
 
