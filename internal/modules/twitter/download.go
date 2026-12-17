@@ -21,7 +21,7 @@ func (m *twitter) processDownloadQueueGraphQL(downloadQueue []*graphql_api.Tweet
 			float64(index+1)/float64(len(downloadQueue))*100,
 		), "module", m.Key)
 
-		// the tweets of the media grids contain videos without their files
+		// tweets of a media grid can be returned with videos without their files
 		tweet, completeErr := m.completeTweetMedia(tweet)
 		if completeErr != nil {
 			return completeErr
@@ -60,8 +60,8 @@ func (m *twitter) processDownloadQueueGraphQL(downloadQueue []*graphql_api.Tweet
 }
 
 // completeTweetMedia requests the details of tweets, which got returned with videos without their files.
-// The media grids of the web client (photo timeline, media search) contain only the previews of videos and GIFs,
-// the web client requests the details of the tweet too as soon as it gets opened
+// The media grid of the photo timeline is only defined with the previews of videos and GIFs (the search returns
+// their files), the web client requests the details of a tweet too as soon as it gets opened
 func (m *twitter) completeTweetMedia(tweet *graphql_api.Tweet) (*graphql_api.Tweet, error) {
 	if !tweet.Data().HasIncompleteMedia() {
 		return tweet, nil

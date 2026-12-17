@@ -2,10 +2,11 @@ package graphql_api
 
 // types of the timeline instructions and entries
 const (
-	instructionAddEntries  = "TimelineAddEntries"
-	instructionAddToModule = "TimelineAddToModule"
-	entryTypeItem          = "TimelineTimelineItem"
-	cursorTypeBottom       = "Bottom"
+	instructionAddEntries   = "TimelineAddEntries"
+	instructionAddToModule  = "TimelineAddToModule"
+	instructionReplaceEntry = "TimelineReplaceEntry"
+	entryTypeItem           = "TimelineTimelineItem"
+	cursorTypeBottom        = "Bottom"
 )
 
 type TimelineInterface interface {
@@ -33,6 +34,8 @@ type TimelineInstruction struct {
 	Entries []TimelineEntry `json:"entries"`
 	// following pages of a module get added to the module of the first page instead of being new entries
 	ModuleItems []*Tweet `json:"module_items"`
+	// following pages of the search replace the cursors of the first page
+	Entry *TimelineEntry `json:"entry"`
 }
 
 // Timeline is the timeline structure all queries of the web client share
@@ -121,24 +124,27 @@ func (t *Timeline) NilItemCount() int {
 	return count
 }
 
-func (t *Timeline) BottomCursor() string {
+// BottomCursor returns the cursor of the next page of the timeline.
+// The instructions are applied in their order like the web client does, so the last cursor is the valid one
+func (t *Timeline) BottomCursor() (cursor string) {
 	if t == nil {
 		return ""
 	}
 
 	for _, instruction := range t.Instructions {
-		if instruction.Type != instructionAddEntries {
-			continue
-		}
-
-		for _, entry := range instruction.Entries {
-			if entry.Content.CursorType != cursorTypeBottom {
-				continue
+		switch instruction.Type {
+		case instructionAddEntries:
+			for _, entry := range instruction.Entries {
+				if entry.Content.CursorType == cursorTypeBottom {
+					cursor = entry.Content.Value
+				}
 			}
-
-			return entry.Content.Value
+		case instructionReplaceEntry:
+			if instruction.Entry != nil && instruction.Entry.Content.CursorType == cursorTypeBottom {
+				cursor = instruction.Entry.Content.Value
+			}
 		}
 	}
 
-	return ""
+	return cursor
 }

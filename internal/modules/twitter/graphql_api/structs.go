@@ -5,8 +5,23 @@ import (
 	"time"
 )
 
-// snowflakeEpoch is the epoch of the tweet IDs (snowflakes) in milliseconds
-const snowflakeEpoch = 1288834974657
+const (
+	// snowflakeEpoch is the epoch of the tweet IDs (snowflakes) in milliseconds
+	snowflakeEpoch = 1288834974657
+	// firstSnowflakeID is an ID after the introduction of the snowflakes (2010-11-04),
+	// which is higher than every sequential ID of the tweets before them
+	firstSnowflakeID = 1 << 36
+)
+
+// TweetIDTime returns the creation time of a tweet from its ID.
+// The IDs of tweets before the introduction of the snowflakes contain no time, false is returned for them
+func TweetIDTime(tweetID int64) (time.Time, bool) {
+	if tweetID < firstSnowflakeID {
+		return time.Time{}, false
+	}
+
+	return time.UnixMilli(tweetID>>22 + snowflakeEpoch).UTC(), true
+}
 
 // MediaEntity is a media attachment of a tweet
 type MediaEntity struct {
@@ -27,7 +42,7 @@ func (m MediaEntity) IsVideo() bool {
 }
 
 // HasVideoVariants returns if the downloadable files of the video are known.
-// The tweets of the media grids (photo timeline, media search) contain the videos without their files
+// The media grid of the photo timeline is defined without them, the one of the search returns them
 func (m MediaEntity) HasVideoVariants() bool {
 	return m.VideoInfo != nil && len(m.VideoInfo.Variants) > 0
 }
@@ -64,16 +79,19 @@ func (s *SingleTweet) TweetData() *SingleTweet {
 }
 
 // CreatedAt returns the creation time of the tweet.
-// The tweets of the media grids (photo timeline, media search) don't contain a creation date,
-// so it's read from the tweet ID in this case, which contains the creation time since the end of 2010
+// The tweets of the photo timeline don't contain a creation date, so it's read from the tweet ID in this case.
+// Tweets before the introduction of the snowflakes are dated to the introduction (2010-11-04)
 func (s *SingleTweet) CreatedAt() time.Time {
 	if s.Details.CreatedAtMs > 0 {
 		return time.UnixMilli(s.Details.CreatedAtMs).UTC()
 	}
 
 	id, _ := s.RestID.Int64()
+	if createdAt, ok := TweetIDTime(id); ok {
+		return createdAt
+	}
 
-	return time.UnixMilli(id>>22 + snowflakeEpoch).UTC()
+	return time.UnixMilli(snowflakeEpoch).UTC()
 }
 
 // HasIncompleteMedia returns if the tweet contains videos without their downloadable files

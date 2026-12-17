@@ -42,28 +42,18 @@ func (t *SearchTimelineData) BottomCursor() string {
 	return t.timeline().BottomCursor()
 }
 
-// Search returns a page of the media search for tweets of the author until the passed date.
-// The tweets are returned as media grid items like the web client requests them,
-// which contain videos only without their files.
+// Search returns a page of the media search for tweets of the author before the until date
+// and, if it's set, from the since date on. The results are NOT in chronological order.
 // An AccountSuspendedError is returned if the account of the session is not allowed to search
 func (a *TwitterGraphQlAPI) Search(
 	authorName string,
+	sinceDate time.Time,
 	untilDate time.Time,
 	cursor string,
 ) (TimelineInterface, error) {
 	a.applyRateLimit()
 
-	const mediaProduct = "Media"
-
-	queryVariables := append(variables{
-		{"rawQuery", fmt.Sprintf("(from:%s) until:%s filter:links", authorName, untilDate.Format("2006-01-02"))},
-		{"product", mediaProduct},
-		{"querySource", "typed_query"},
-		{"count", timelinePageSize},
-		{"cursor", optionalString(cursor)},
-		// the web client requests the results of the media search always as media grid
-		{"withMediaGridTweet", true},
-	}, timelineProvidedVariables(a.isLoggedIn())...)
+	queryVariables := a.searchVariables(authorName, sinceDate, untilDate, cursor)
 
 	res, err := a.handleGraphQLQuery(querySearchByRawQuery, queryVariables)
 	if err != nil {
@@ -83,4 +73,34 @@ func (a *TwitterGraphQlAPI) Search(
 	}
 
 	return timeline, nil
+}
+
+// searchRawQuery returns the search query for tweets of the author before the until date (UTC),
+// limited to the tweets from the since date on if it's set
+func searchRawQuery(authorName string, sinceDate time.Time, untilDate time.Time) string {
+	const dateFormat = "2006-01-02"
+
+	if sinceDate.IsZero() {
+		return fmt.Sprintf("(from:%s) until:%s filter:links", authorName, untilDate.UTC().Format(dateFormat))
+	}
+
+	return fmt.Sprintf(
+		"(from:%s) until:%s since:%s filter:links",
+		authorName, untilDate.UTC().Format(dateFormat), sinceDate.UTC().Format(dateFormat),
+	)
+}
+
+// searchVariables returns the variables of the media search for tweets of the author in the passed time frame
+func (a *TwitterGraphQlAPI) searchVariables(
+	authorName string, sinceDate time.Time, untilDate time.Time, cursor string,
+) variables {
+	return append(variables{
+		{"rawQuery", searchRawQuery(authorName, sinceDate, untilDate)},
+		{"product", "Media"},
+		{"querySource", "typed_query"},
+		{"count", timelinePageSize},
+		{"cursor", optionalString(cursor)},
+		// the web client requests the results of the media search always as media grid
+		{"withMediaGridTweet", true},
+	}, timelineProvidedVariables(a.isLoggedIn())...)
 }

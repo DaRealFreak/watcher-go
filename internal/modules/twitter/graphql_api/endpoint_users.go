@@ -116,7 +116,7 @@ func (tw *Tweet) DownloadItems() (items []*models.DownloadQueueItem) {
 }
 
 // UserPhotoTimeline returns a page of the tweets with photos of the user.
-// The tweets are returned as media grid items, which contain videos only without their files
+// The tweets are returned as media grid items without creation date, their videos can miss the files
 func (a *TwitterGraphQlAPI) UserPhotoTimeline(screenName string, cursor string) (TimelineInterface, error) {
 	return a.userMediaTimeline(queryUserPhotoTimeline, screenName, cursor)
 }

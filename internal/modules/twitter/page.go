@@ -16,6 +16,9 @@ import (
 // timelineRequest requests a page of a timeline of the user
 type timelineRequest func(screenName string, cursor string) (graphql_api.TimelineInterface, error)
 
+// searchRequest requests a page of the search for tweets of the user before the passed date
+type searchRequest func(untilDate time.Time, cursor string) (graphql_api.TimelineInterface, error)
+
 // timelineResult is the outcome of collecting the tweets of a timeline
 type timelineResult struct {
 	// the timeline reached the current item of the tracked item
@@ -54,7 +57,7 @@ func (m *twitter) parsePageGraphQLApi(item *models.TrackedItem, screenName strin
 
 	// the web client splits the media of a user into a video and a photo timeline.
 	// the video timeline is requested first, since it returns the tweets with all details, while the
-	// photo timeline returns the videos of its tweets (GIFs, mixed media) without the video files
+	// videos of the tweets of the photo timeline (GIFs, mixed media) can miss their files
 	for _, timeline := range []timelineRequest{
 		m.twitterGraphQlAPI.UserVideoTimeline,
 		m.twitterGraphQlAPI.UserPhotoTimeline,
@@ -84,10 +87,17 @@ func (m *twitter) parsePageGraphQLApi(item *models.TrackedItem, screenName strin
 	// the timelines ended before they reached the current item (they don't return all tweets of a user),
 	// so search for the tweets which are older than the ones the timelines returned
 	if !foundCurrentItem && newMediaTweets.len() > 0 {
-		// search until the next day of the oldest post (in case of multiple posts on the same day)
-		searchTime := searchStart.Data().CreatedAt().AddDate(0, 0, 1)
+		// tweets before the day of the current item are not required, its ID contains the time of its creation
+		sinceDate, _ := graphql_api.TweetIDTime(currentItemID)
 
-		skipItem, searchErr := m.collectSearchedTweets(item, userId, screenName, searchTime, newMediaTweets)
+		search := func(untilDate time.Time, cursor string) (graphql_api.TimelineInterface, error) {
+			return m.twitterGraphQlAPI.Search(screenName, sinceDate, untilDate, cursor)
+		}
+
+		// search before the next day of the oldest post (in case of multiple posts on the same day)
+		searchTime := nextDay(searchStart.Data().CreatedAt())
+
+		skipItem, searchErr := m.collectSearchedTweets(item, userId, screenName, searchTime, search, newMediaTweets)
 		if searchErr != nil || skipItem {
 			return searchErr
 		}
@@ -270,23 +280,29 @@ func (m *twitter) collectTimelineTweets(
 	}
 }
 
-// collectSearchedTweets searches for the tweets of the user until the passed time and collects the new ones,
-// until it reaches the current item or no older tweets are found anymore.
-// It returns true if the tracked item should be skipped
+// collectSearchedTweets searches for the tweets of the user before the passed time and collects the new ones,
+// until no older tweets are found anymore. It returns true if the tracked item should be skipped.
+//
+// The results of the search are not in chronological order (a page mixes tweets of multiple years), so tweets
+// which are older than the current item don't mean that the following results are older too.
+// All pages of a search are requested and the search is repeated before the oldest found tweet afterward,
+// since the amount of the results of a search is limited
 func (m *twitter) collectSearchedTweets(
 	item *models.TrackedItem,
 	userId string,
 	screenName string,
 	searchTime time.Time,
+	search searchRequest,
 	newMediaTweets *tweetCollection,
 ) (skipItem bool, err error) {
 	for {
 		var oldestSearchedTweet *graphql_api.Tweet
 
+		searchedTweets := make(map[int64]bool)
 		cursor := ""
 
 		for {
-			timeline, timelineErr := m.twitterGraphQlAPI.Search(screenName, searchTime, cursor)
+			timeline, timelineErr := search(searchTime, cursor)
 			if timelineErr != nil {
 				return false, timelineErr
 			}
@@ -295,38 +311,51 @@ func (m *twitter) collectSearchedTweets(
 				return true, nil
 			}
 
+			foundUnknownTweet := false
+
 			tweetEntries := timeline.TweetEntries(userId)
 			for _, tweet := range tweetEntries {
+				if !searchedTweets[tweetID(tweet)] {
+					searchedTweets[tweetID(tweet)] = true
+					foundUnknownTweet = true
+				}
+
 				if newMediaTweets.isNew(tweet) &&
-					(oldestSearchedTweet == nil || tweet.Data().CreatedAt().Before(oldestSearchedTweet.Data().CreatedAt())) {
+					(oldestSearchedTweet == nil || tweetID(tweet) < tweetID(oldestSearchedTweet)) {
 					oldestSearchedTweet = tweet
 				}
 			}
 
-			if newMediaTweets.add(tweetEntries) {
-				return false, nil
-			}
+			newMediaTweets.add(tweetEntries)
 
+			// the last page of a search contains no tweets (anymore), pages repeating themselves are a safeguard
 			cursor = timeline.BottomCursor()
-			if len(tweetEntries) == 0 || cursor == "" {
+			if !foundUnknownTweet || cursor == "" {
 				break
 			}
 		}
 
-		// the search returned nothing (new) at all
+		// the search returned no new tweets at all
 		if oldestSearchedTweet == nil {
 			return false, nil
 		}
 
-		// the results of a search are limited, so search again until the next day of the oldest found post
-		nextSearchTime := oldestSearchedTweet.Data().CreatedAt().AddDate(0, 0, 1)
-		// new search date is same as the previous one, so no older posts got found
-		if nextSearchTime.Unix() == searchTime.Unix() {
+		// search again before the next day of the oldest found post (in case of multiple posts on the same day)
+		nextSearchTime := nextDay(oldestSearchedTweet.Data().CreatedAt())
+		// the search reached this day before already, so no older posts got found
+		if !nextSearchTime.Before(searchTime) {
 			return false, nil
 		}
 
 		searchTime = nextSearchTime
 	}
+}
+
+// nextDay returns the start of the day (UTC) after the passed time
+func nextDay(t time.Time) time.Time {
+	year, month, day := t.UTC().Date()
+
+	return time.Date(year, month, day+1, 0, 0, 0, 0, time.UTC)
 }
 
 // tweetCollection collects the new tweets of a tracked item from the different timelines without duplicates
