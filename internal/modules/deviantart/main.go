@@ -24,12 +24,15 @@ import (
 // deviantArt contains the implementation of the ModuleInterface
 type deviantArt struct {
 	*models.Module
-	rateLimit  int
-	nAPI       *napi.DeviantartNAPI
-	daPattern  deviantArtPattern
-	settings   deviantArtSettings
-	proxies    []*proxySession
-	multiProxy struct {
+	rateLimit int
+	nAPI      *napi.DeviantartNAPI
+	daPattern deviantArtPattern
+	settings  deviantArtSettings
+	proxies   []*proxySession
+	// Runtime-only exclusions survive re-login but are never written to settings.
+	evictedProxies  map[string]bool
+	mainRateLimiter *rate.Limiter
+	multiProxy      struct {
 		currentIndexes []int
 		waitGroup      sync.WaitGroup
 		// progressMutex guards concurrent progress persistence (current_item) and the
@@ -143,8 +146,14 @@ func (m *deviantArt) Login(account *models.Account) bool {
 			dir = "da-requests"
 		}
 		logger = napi.NewRequestLogger(dir)
+		if logger != nil {
+			slog.Info("writing request dumps to "+logger.Dir, "module", m.Key)
+		}
 	}
 	m.nAPI = napi.NewDeviantartNAPI(m.Key, m.settings.Cloudflare.UserAgent, logger)
+	// The new client has no proxy yet, even when this is a re-login in the
+	// middle of a run. Keep exclusions, but invalidate the old selection.
+	m.ProxyLoopIndex = -1
 
 	// set the proxy if requested
 	if m.settings.Cloudflare.LoginWithoutProxy {
@@ -155,16 +164,26 @@ func (m *deviantArt) Login(account *models.Account) bool {
 	m.LoggedIn = m.authenticate(account)
 
 	if m.settings.Cloudflare.LoginWithoutProxy {
-		raven.CheckError(m.setProxyMethod())
+		if err := m.setProxyMethod(); err != nil {
+			slog.Error("cannot select a proxy after login", "module", m.Key, "error", err)
+			m.LoggedIn = false
+			return false
+		}
 	}
 
 	// apply rate limiter to the session after login
 	rateLimiter := rate.NewLimiter(rate.Every(time.Duration(m.rateLimit)*time.Millisecond), 1)
+	m.mainRateLimiter = rateLimiter
 	m.nAPI.UserSession.SetRateLimiter(rateLimiter)
 
 	// initialize proxy sessions after login
 	if m.LoggedIn && m.settings.MultiProxy {
 		m.initializeProxySessions()
+		if len(m.proxies) == 0 {
+			slog.Error("no usable download proxies remain for this run", "module", m.Key)
+			m.LoggedIn = false
+			return false
+		}
 		rateLimiter.SetLimit(rate.Every(time.Duration(m.rateLimit/len(m.proxies)) * time.Millisecond))
 	}
 
@@ -270,7 +289,7 @@ func (m *deviantArt) persistCookies(cookies []*fhttp.Cookie) {
 
 // extractCsrfToken extracts the CSRF token from the deviantArt website using the given item URI
 func (m *deviantArt) extractCsrfToken(item *models.TrackedItem) (csrfToken string, err error) {
-	res, requestErr := m.nAPI.UserSession.Get(item.URI)
+	res, requestErr := m.getProfilePage(item.URI)
 	if requestErr != nil {
 		return "", requestErr
 	}
@@ -279,7 +298,7 @@ func (m *deviantArt) extractCsrfToken(item *models.TrackedItem) (csrfToken strin
 	jsonPattern := regexp.MustCompile(`.*window\.__CSRF_TOKEN__\s*=\s*'(?P<Number>[^']+)';.*`)
 	document, documentErr := goquery.NewDocumentFromReader(res.Body)
 	if documentErr != nil {
-		return "", err
+		return "", documentErr
 	}
 
 	scriptTags := document.Find("script")
@@ -362,7 +381,7 @@ func (m *deviantArt) setProxyMethod() error {
 		// LoopProxies[ProxyLoopIndex] access ("index out of range [-1]").
 		next := m.nextEnabledProxyIndex()
 		if next == -1 {
-			return fmt.Errorf("no usable loop proxies remaining (all disabled)")
+			return fmt.Errorf("no usable loop proxies remaining (all disabled or evicted for this run)")
 		}
 		m.ProxyLoopIndex = next
 
@@ -373,13 +392,13 @@ func (m *deviantArt) setProxyMethod() error {
 }
 
 // nextEnabledProxyIndex returns the index of the next enabled loop proxy after the
-// current ProxyLoopIndex, wrapping around to the start. It returns -1 when no enabled
-// proxy remains.
+// current ProxyLoopIndex, wrapping around to the start. It returns -1 when no enabled,
+// non-evicted proxy remains.
 func (m *deviantArt) nextEnabledProxyIndex() int {
 	count := len(m.settings.LoopProxies)
 	for offset := 1; offset <= count; offset++ {
 		idx := (m.ProxyLoopIndex + offset) % count
-		if m.settings.LoopProxies[idx].Enable {
+		if m.isProxyAvailable(&m.settings.LoopProxies[idx]) {
 			return idx
 		}
 	}

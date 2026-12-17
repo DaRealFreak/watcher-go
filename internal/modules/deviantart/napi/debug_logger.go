@@ -2,9 +2,11 @@ package napi
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	http "github.com/bogdanfinn/fhttp"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,10 +25,19 @@ type RequestLogger struct {
 	mu      sync.Mutex
 }
 
-// NewRequestLogger creates a logger that writes to dir (created if needed).
+// NewRequestLogger keeps each run/login in its own directory so restarting to
+// recover a failure never overwrites the evidence from the previous session.
 func NewRequestLogger(dir string) *RequestLogger {
-	_ = os.MkdirAll(dir, 0755)
-	return &RequestLogger{Dir: dir}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		slog.Error("cannot create DeviantArt request log directory", "error", err)
+		return nil
+	}
+	runDir, err := os.MkdirTemp(dir, time.Now().Format("20060102-150405")+"-")
+	if err != nil {
+		slog.Error("cannot create DeviantArt request log session", "error", err)
+		return nil
+	}
+	return &RequestLogger{Dir: runDir}
 }
 
 func (l *RequestLogger) nextIndex() uint64 {
@@ -47,7 +58,7 @@ func sanitizeEndpoint(u *url.URL) string {
 }
 
 // LogRequest writes the request file.
-func (l *RequestLogger) LogRequest(req *http.Request) {
+func (l *RequestLogger) LogRequest(req *http.Request, proxyURL string) {
 	idx := l.nextIndex()
 	ts := timeTag()
 	endpoint := sanitizeEndpoint(req.URL)
@@ -57,6 +68,7 @@ func (l *RequestLogger) LogRequest(req *http.Request) {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "%s %s\n", req.Method, req.URL.String())
 	fmt.Fprintf(&buf, "Time: %s\n", time.Now().Format(time.RFC3339))
+	fmt.Fprintf(&buf, "Proxy: %s\n", proxyEndpoint(proxyURL))
 	buf.WriteString("\n=== Headers ===\n")
 
 	keys := make([]string, 0, len(req.Header))
@@ -71,6 +83,40 @@ func (l *RequestLogger) LogRequest(req *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	_ = os.WriteFile(filepath.Join(l.Dir, name), buf.Bytes(), 0644)
+}
+
+// LogRequestResult also records failures with no HTTP response (such as EOF).
+// Elapsed includes the session's rate-limit waits and retries. Proxy credentials
+// are excluded; only the scheme and endpoint are useful for diagnosis.
+func (l *RequestLogger) LogRequestResult(req *http.Request, resp *http.Response, requestErr error, proxyURL string, started time.Time) {
+	idx := l.nextIndex()
+	name := fmt.Sprintf("%05d_%s_%s_result.txt", idx, timeTag(), sanitizeEndpoint(req.URL))
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "%s %s\n", req.Method, req.URL.String())
+	fmt.Fprintf(&buf, "Started: %s\nTime: %s\nElapsed: %s\nProxy: %s\n",
+		started.Format(time.RFC3339Nano), time.Now().Format(time.RFC3339Nano), time.Since(started), proxyEndpoint(proxyURL))
+	if resp != nil {
+		fmt.Fprintf(&buf, "Status: %d %s\n", resp.StatusCode, resp.Status)
+	} else {
+		buf.WriteString("Status: no HTTP response\n")
+	}
+	for depth, err := 0, requestErr; err != nil; depth, err = depth+1, errors.Unwrap(err) {
+		fmt.Fprintf(&buf, "Error[%d]: %T: %v\n", depth, err, err)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_ = os.WriteFile(filepath.Join(l.Dir, name), buf.Bytes(), 0644)
+}
+
+func proxyEndpoint(rawURL string) string {
+	if rawURL == "" {
+		return "direct"
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "invalid proxy URL"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // LogDownloadRequest writes a request log for a file download (wixmp CDN etc).
@@ -148,8 +194,16 @@ func (l *RequestLogger) LogResponse(req *http.Request, resp *http.Response, csrf
 	endpoint := sanitizeEndpoint(req.URL)
 
 	// --- response body ---
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body = io.NopCloser(bytes.NewReader(body))
+	originalBody := resp.Body
+	body, readErr := io.ReadAll(originalBody)
+	var reader io.Reader = bytes.NewReader(body)
+	if readErr != nil {
+		reader = io.MultiReader(reader, responseReadError{readErr})
+	}
+	// Retain Close on the original body: it releases the proxy budget slot.
+	// Replay read failures too, so logging cannot turn a truncated response into
+	// a successful parse or silently advance the tracked-item watermark.
+	resp.Body = &loggedResponseBody{Reader: reader, Closer: originalBody}
 
 	bodyName := fmt.Sprintf("%05d_%s_%s_resp_body.json", idx, ts, endpoint)
 	_ = os.WriteFile(filepath.Join(l.Dir, bodyName), body, 0644)
@@ -161,6 +215,9 @@ func (l *RequestLogger) LogResponse(req *http.Request, resp *http.Response, csrf
 	fmt.Fprintf(&buf, "Status: %d %s\n", resp.StatusCode, resp.Status)
 	fmt.Fprintf(&buf, "URL: %s\n", req.URL.String())
 	fmt.Fprintf(&buf, "Time: %s\n", time.Now().Format(time.RFC3339))
+	if readErr != nil {
+		fmt.Fprintf(&buf, "Body read error: %T: %v\n", readErr, readErr)
+	}
 
 	buf.WriteString("\n=== Response Headers ===\n")
 	keys := make([]string, 0, len(resp.Header))
@@ -187,3 +244,12 @@ func (l *RequestLogger) LogResponse(req *http.Request, resp *http.Response, csrf
 	defer l.mu.Unlock()
 	_ = os.WriteFile(filepath.Join(l.Dir, metaName), buf.Bytes(), 0644)
 }
+
+type loggedResponseBody struct {
+	io.Reader
+	io.Closer
+}
+
+type responseReadError struct{ err error }
+
+func (r responseReadError) Read(_ []byte) (int, error) { return 0, r.err }

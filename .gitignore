@@ -27,3 +27,6 @@
 dist/
 .build/*.env
 release.sh
+
+# Local DeviantArt request diagnostics
+/da-requests/

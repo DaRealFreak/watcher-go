@@ -38,7 +38,7 @@ func (m *deviantArt) initializeProxySessions() {
 	sharedJar := mainSession.Jar
 
 	for _, proxy := range m.settings.LoopProxies {
-		if !proxy.Enable {
+		if !m.isProxyAvailable(&proxy) {
 			continue
 		}
 
@@ -60,7 +60,7 @@ func (m *deviantArt) initializeProxySessionsLegacy() {
 	daWwwURL, _ := url.Parse("https://www.deviantart.com")
 
 	for _, proxy := range m.settings.LoopProxies {
-		if !proxy.Enable {
+		if !m.isProxyAvailable(&proxy) {
 			continue
 		}
 
@@ -79,23 +79,26 @@ func (m *deviantArt) initializeProxySessionsLegacy() {
 }
 
 func (m *deviantArt) hasFreeProxy() bool {
-	for _, proxy := range m.proxies {
-		if !proxy.inUse {
-			return true
-		}
-	}
-
-	return false
+	return m.getFreeProxy() != nil
 }
 
 func (m *deviantArt) getFreeProxy() *proxySession {
 	for _, proxy := range m.proxies {
-		if !proxy.inUse {
+		if !proxy.inUse && m.isProxyAvailable(&proxy.proxy) {
 			return proxy
 		}
 	}
 
 	return nil
+}
+
+func (m *deviantArt) hasUsableDownloadProxy() bool {
+	for _, proxy := range m.proxies {
+		if m.isProxyAvailable(&proxy.proxy) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *deviantArt) getProxyError() *proxySession {
@@ -121,6 +124,9 @@ func (m *deviantArt) processDownloadQueueMultiProxy(downloadQueue []downloadQueu
 	for _, notification := range notifications {
 		slog.Log(context.Background(),
 			notification.Level, notification.Message, "module", m.Key)
+	}
+	if len(downloadQueue) > 0 && !m.hasUsableDownloadProxy() {
+		return fmt.Errorf("no usable download proxies remain for this run")
 	}
 
 	// track which items completed successfully for progress saving on error
