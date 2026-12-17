@@ -3,6 +3,7 @@ package graphql_api
 import (
 	"github.com/DaRealFreak/watcher-go/internal/http/tls_session"
 	http "github.com/bogdanfinn/fhttp"
+	"io"
 	"strings"
 	"time"
 )
@@ -42,11 +43,21 @@ func (e SessionTerminatedError) Error() string {
 	return "session got terminated"
 }
 
+// SessionRefreshError is returned if the API rejected the x-client-transaction-id of the request,
+// which is generated from the homepage and has to be refreshed
 type SessionRefreshError struct {
 }
 
 func (e SessionRefreshError) Error() string {
-	return "session requires a refresh for x-transaction-id to be valid again"
+	return "x-client-transaction-id got rejected"
+}
+
+// QueryNotFoundError is returned if the API doesn't know the query ID of the requested endpoint (anymore)
+type QueryNotFoundError struct {
+}
+
+func (e QueryNotFoundError) Error() string {
+	return "graphQL query ID is unknown to the API, the endpoint got most likely replaced by a new version"
 }
 
 type TwitterErrorHandler struct{}
@@ -75,6 +86,13 @@ func (e TwitterErrorHandler) CheckResponse(response *http.Response) (err error, 
 		if strings.Contains(response.Request.URL.Hostname(), ".twimg.com") {
 			return DeletedMediaError{}, true
 		} else if strings.Contains(response.Request.URL.String(), "/i/api/graphql/") {
+			// unknown query IDs are answered with {"message":"Query not found"},
+			// while requests with an invalid x-client-transaction-id get an empty response
+			body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
+			if strings.Contains(string(body), "Query not found") {
+				return QueryNotFoundError{}, true
+			}
+
 			return SessionRefreshError{}, true
 		}
 	}

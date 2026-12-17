@@ -22,6 +22,10 @@ import (
 
 const CookieAuth = "auth_token"
 
+// maxSessionRefreshes is the amount of times a request is retried with a refreshed session,
+// before a rejected x-client-transaction-id is treated as an error
+const maxSessionRefreshes = 3
+
 // TwitterGraphQlAPI contains all required items to communicate with the GraphQL API
 type TwitterGraphQlAPI struct {
 	settings               twitter_settings.TwitterSettings
@@ -106,84 +110,76 @@ func (a *TwitterGraphQlAPI) handleGetRequest(apiRequestURL string, values url.Va
 	}
 
 	requestURL.RawQuery = existingValues.Encode()
-	res, err := a.apiGet(requestURL.String())
-	if err != nil {
-		switch err.(type) {
-		case SessionTerminatedError:
-			// try to use a fallback auth token if available
-			if a.authTokenFallbackIndex < len(a.settings.FallbackAuthTokens) {
-				// inform user about the session termination
-				slog.Warn(fmt.Sprintf("received 401 status code for URI \"%s\", session got probably terminated",
-					requestURL.String()), "module", a.moduleKey)
 
-				twitterURL, _ := url.Parse("https://x.com")
-				currentCookies := a.Session.GetCookies(twitterURL)
-				for _, cookie := range currentCookies {
-					if cookie.Name == "auth_token" {
-						cookie.Value = a.settings.FallbackAuthTokens[a.authTokenFallbackIndex]
-						a.authTokenFallbackIndex++
-
-						// update cookie with new value for the session
-						a.Session.SetCookies(twitterURL, []*http.Cookie{cookie})
-						break
-					}
-				}
-
-				return a.handleGetRequest(apiRequestURL, values)
-			}
-		case SessionRefreshError:
-			slog.Warn(fmt.Sprintf("received 404 status code for URI \"%s\", session probably needs a refresh after 429 status code",
-				requestURL.String()), "module", a.moduleKey)
-			if err = a.InitializeSession(); err != nil {
-				return nil, err
-			}
-
-			return a.handleGetRequest(apiRequestURL, values)
-		}
-	}
-
-	return res, err
+	return a.handleRequest(requestURL.String(), func() (*http.Response, error) {
+		return a.apiGet(requestURL.String())
+	})
 }
 
 func (a *TwitterGraphQlAPI) handlePostRequest(apiRequestURL string, values url.Values) (*http.Response, error) {
-	requestURL, _ := url.Parse(apiRequestURL)
-	res, err := a.apiPost(requestURL.String(), values)
-	if err != nil {
+	return a.handleRequest(apiRequestURL, func() (*http.Response, error) {
+		return a.apiPost(apiRequestURL, values)
+	})
+}
+
+// handleRequest sends the request and retries it after recovering from a terminated session
+// (fallback auth token) or a rejected x-client-transaction-id (session refresh)
+func (a *TwitterGraphQlAPI) handleRequest(requestURL string, send func() (*http.Response, error)) (*http.Response, error) {
+	sessionRefreshes := 0
+
+	for {
+		res, err := send()
+
 		switch err.(type) {
 		case SessionTerminatedError:
 			// try to use a fallback auth token if available
-			if a.authTokenFallbackIndex < len(a.settings.FallbackAuthTokens) {
-				// inform user about the session termination
-				slog.Warn(fmt.Sprintf("received 401 status code for URI \"%s\", session got probably terminated",
-					requestURL.String()), "module", a.moduleKey)
-
-				twitterURL, _ := url.Parse("https://x.com")
-				currentCookies := a.Session.GetCookies(twitterURL)
-				for _, cookie := range currentCookies {
-					if cookie.Name == "auth_token" {
-						cookie.Value = a.settings.FallbackAuthTokens[a.authTokenFallbackIndex]
-						a.authTokenFallbackIndex++
-
-						// update cookie with new value for the session
-						a.SetCookies([]*http.Cookie{cookie})
-						break
-					}
-				}
-
-				return a.handlePostRequest(apiRequestURL, values)
+			if a.authTokenFallbackIndex >= len(a.settings.FallbackAuthTokens) {
+				return res, err
 			}
+
+			// inform user about the session termination
+			slog.Warn(fmt.Sprintf("received 401 status code for URI \"%s\", session got probably terminated",
+				requestURL), "module", a.moduleKey)
+
+			a.useFallbackAuthToken()
 		case SessionRefreshError:
-			slog.Warn(fmt.Sprintf("received 404 status code for URI \"%s\", session probably needs a refresh after 429 status code",
-				requestURL.String()), "module", a.moduleKey)
+			if sessionRefreshes >= maxSessionRefreshes {
+				return res, fmt.Errorf("%w (URI \"%s\", still rejected after %d session refreshes)",
+					err, requestURL, sessionRefreshes)
+			}
+			sessionRefreshes++
+
+			slog.Warn(fmt.Sprintf(
+				"received 404 status code with an empty response for URI \"%s\", "+
+					"the x-client-transaction-id got most likely rejected, refreshing the session (%d/%d)",
+				requestURL, sessionRefreshes, maxSessionRefreshes), "module", a.moduleKey)
+
 			if err = a.InitializeSession(); err != nil {
 				return nil, err
 			}
+		default:
+			return res, err
+		}
+	}
+}
 
-			return a.handlePostRequest(apiRequestURL, values)
+// useFallbackAuthToken replaces the auth token of the session with the next fallback auth token
+func (a *TwitterGraphQlAPI) useFallbackAuthToken() {
+	twitterURL, _ := url.Parse("https://x.com")
+	authCookie := &http.Cookie{Name: CookieAuth}
+
+	for _, cookie := range a.Session.GetCookies(twitterURL) {
+		if cookie.Name == CookieAuth {
+			authCookie = cookie
+			break
 		}
 	}
 
-	return res, err
+	authCookie.Value = a.settings.FallbackAuthTokens[a.authTokenFallbackIndex]
+	a.authTokenFallbackIndex++
+
+	// update cookie with new value for the session
+	a.Session.SetCookies(twitterURL, []*http.Cookie{authCookie})
 }
 
 func (a *TwitterGraphQlAPI) InitializeSession() error {

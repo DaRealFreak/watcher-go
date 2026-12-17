@@ -306,11 +306,9 @@ func (h *XTransactionIdHandler) animate(frames []int, t float64) (string, error)
 	if err != nil {
 		return "", err
 	}
-	// clamp negatives
+	// the eased progress can leave [0,1], browsers clamp the resulting color channels to [0,255]
 	for i := range color {
-		if color[i] < 0 {
-			color[i] = 0
-		}
+		color[i] = math.Max(0, math.Min(255, color[i]))
 	}
 
 	// 6) Interpolate rotation (we treat it as a 1-element slice)

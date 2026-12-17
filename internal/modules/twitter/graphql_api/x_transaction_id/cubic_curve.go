@@ -1,7 +1,5 @@
 package x_transaction_id
 
-import "math"
-
 // Cubic implements a parametric cubic-bezier evaluator.
 type Cubic struct {
 	curves []float64
@@ -36,14 +34,11 @@ func (c *Cubic) GetValue(t float64) float64 {
 		return 1.0 + endGrad*(t-1.0)
 	}
 
-	// binary search for x that matches t
-	for start < end {
+	// binary search for x that matches t, down to float precision: the results are rounded later on
+	// and a coarser solution flips values next to a rounding boundary compared to the browsers
+	for i := 0; i < 64; i++ {
 		mid = (start + end) / 2
-		xEst := calculate(c.curves[0], c.curves[2], mid)
-		if math.Abs(t-xEst) < 0.00001 {
-			return calculate(c.curves[1], c.curves[3], mid)
-		}
-		if xEst < t {
+		if calculate(c.curves[0], c.curves[2], mid) < t {
 			start = mid
 		} else {
 			end = mid
