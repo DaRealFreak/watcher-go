@@ -18,7 +18,7 @@ var twitterAPI *TwitterGraphQlAPI
 func TestMain(m *testing.M) {
 	// initialize the shared API instance
 	twitterAPI = NewTwitterAPI("twitter API", twitter_settings.TwitterSettings{
-		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:138.0) Gecko/20100101 Firefox/138.0",
+		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:147.0) Gecko/20100101 Firefox/147.0",
 	}, nil)
 
 	if os.Getenv("TWITTER_AUTH_COOKIE") != "" {
