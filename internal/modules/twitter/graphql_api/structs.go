@@ -1,15 +1,35 @@
 package graphql_api
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
-type Entry[C any] struct {
-	EntryID string `json:"entryId"`
-	Content C      `json:"content"`
+// snowflakeEpoch is the epoch of the tweet IDs (snowflakes) in milliseconds
+const snowflakeEpoch = 1288834974657
+
+// MediaEntity is a media attachment of a tweet
+type MediaEntity struct {
+	ID        json.Number `json:"id_str"`
+	Type      string      `json:"type"`
+	MediaURL  string      `json:"media_url_https"`
+	VideoInfo *struct {
+		Variants []struct {
+			Bitrate int    `json:"bitrate"`
+			URL     string `json:"url"`
+		} `json:"variants"`
+	} `json:"video_info"`
 }
 
-type Instruction[E any] struct {
-	Type    string `json:"type"`
-	Entries []E    `json:"entries"`
+// IsVideo returns if the media entity is a video or an animated GIF, which get both returned as video files
+func (m MediaEntity) IsVideo() bool {
+	return m.Type == "video" || m.Type == "animated_gif"
+}
+
+// HasVideoVariants returns if the downloadable files of the video are known.
+// The tweets of the media grids (photo timeline, media search) contain the videos without their files
+func (m MediaEntity) HasVideoVariants() bool {
+	return m.VideoInfo != nil && len(m.VideoInfo.Variants) > 0
 }
 
 type SingleTweet struct {
@@ -26,68 +46,78 @@ type SingleTweet struct {
 			Result *User `json:"result"`
 		} `json:"user_results"`
 	} `json:"core"`
-	Legacy struct {
-		CreatedAt        *TwitterTime `json:"created_at"`
-		ExtendedEntities struct {
-			Media []struct {
-				ID        json.Number `json:"id_str"`
-				Type      string      `json:"type"`
-				MediaURL  string      `json:"media_url_https"`
-				VideoInfo *struct {
-					Variants []struct {
-						Bitrate int    `json:"bitrate"`
-						URL     string `json:"url"`
-					} `json:"variants"`
-				} `json:"video_info"`
-			} `json:"media"`
-		} `json:"extended_entities"`
-	} `json:"legacy"`
+	Details struct {
+		CreatedAtMs int64 `json:"created_at_ms"`
+	} `json:"details"`
+	MediaEntities []MediaEntity `json:"media_entities2"`
 }
 
-type TweetInner struct {
-	ItemType     string `json:"itemType"`
+// TweetData returns the actual tweet entry
+func (s *SingleTweet) TweetData() *SingleTweet {
+	// "__typename": "TweetWithVisibilityResults" wraps the actual tweet data into another tweet object
+	// unsure if this is the case for more types currently
+	if s == nil || s.Tweet == nil {
+		return s
+	} else {
+		return s.Tweet
+	}
+}
+
+// CreatedAt returns the creation time of the tweet.
+// The tweets of the media grids (photo timeline, media search) don't contain a creation date,
+// so it's read from the tweet ID in this case, which contains the creation time since the end of 2010
+func (s *SingleTweet) CreatedAt() time.Time {
+	if s.Details.CreatedAtMs > 0 {
+		return time.UnixMilli(s.Details.CreatedAtMs).UTC()
+	}
+
+	id, _ := s.RestID.Int64()
+
+	return time.UnixMilli(id>>22 + snowflakeEpoch).UTC()
+}
+
+// HasIncompleteMedia returns if the tweet contains videos without their downloadable files
+func (s *SingleTweet) HasIncompleteMedia() bool {
+	for _, mediaEntity := range s.MediaEntities {
+		if mediaEntity.IsVideo() && !mediaEntity.HasVideoVariants() {
+			return true
+		}
+	}
+
+	return false
+}
+
+type TweetItemContent struct {
+	Type         string `json:"__typename"`
 	TweetResults struct {
 		Result *SingleTweet `json:"result"`
 	} `json:"tweet_results"`
 }
 
 type Tweet struct {
-	EntryID string `json:"entryId"`
+	EntryID string `json:"entry_id"`
 	Item    struct {
-		ItemContent struct {
-			TweetInner
-		} `json:"itemContent"`
+		ItemContent TweetItemContent `json:"itemContent"`
 	} `json:"item"`
 }
 
-type TweetContent struct {
-	EntryType   string     `json:"entryType"`
-	ItemContent TweetInner `json:"itemContent"`
+// newTweet wraps the content of a timeline entry into the same structure as the items of the timeline modules
+func newTweet(entryID string, itemContent TweetItemContent) *Tweet {
+	tweet := &Tweet{EntryID: entryID}
+	tweet.Item.ItemContent = itemContent
+
+	return tweet
 }
 
-func (tc *TweetContent) GetTweet() *Tweet {
-	var restID json.Number
-	if inner := tc.ItemContent.TweetResults.Result.TweetData(); inner != nil {
-		restID = inner.RestID
+// Data returns the actual tweet of the timeline item, nil if the item contains no tweet
+// (f.e. tweets which are blocked in our region or users and other items of a timeline)
+func (tw *Tweet) Data() *SingleTweet {
+	if tw == nil {
+		return nil
 	}
 
-	return &Tweet{
-		EntryID: "tweet-" + restID.String(),
-		Item: struct {
-			ItemContent struct {
-				TweetInner
-			} `json:"itemContent"`
-		}{
-			ItemContent: struct {
-				TweetInner
-			}{
-				TweetInner: tc.ItemContent,
-			},
-		},
-	}
+	return tw.Item.ItemContent.TweetResults.Result.TweetData()
 }
-
-type TweetEntry = Entry[TweetContent]
 
 type UserURL struct {
 	DisplayURL  string `json:"display_url"`
@@ -113,16 +143,17 @@ type UserBirthdate struct {
 	YearVisibility string `json:"year_visibility,omitempty"`
 }
 
+// userUnavailableType is the type of the user results of suspended or otherwise unavailable users
+const userUnavailableType = "UserUnavailable"
+
 type User struct {
-	ID     string      `json:"id"`
-	RestID json.Number `json:"rest_id"`
-	Avatar struct {
-		ImageURL string `json:"image_url"`
-	} `json:"avatar"`
-	Core struct {
-		Name       string `json:"name"`
-		ScreenName string `json:"screen_name"`
-		CreatedAt  string `json:"created_at,omitempty"`
+	ID       string      `json:"id"`
+	RestID   json.Number `json:"rest_id"`
+	TypeName string      `json:"__typename"`
+	Core     struct {
+		Name        string `json:"name"`
+		ScreenName  string `json:"screen_name"`
+		CreatedAtMs int64  `json:"created_at_ms,omitempty"`
 	} `json:"core"`
 	Privacy struct {
 		Protected bool `json:"protected"`
@@ -133,59 +164,44 @@ type User struct {
 	LegacyExtendedProfile struct {
 		Birthdate *UserBirthdate `json:"birthdate,omitempty"`
 	} `json:"legacy_extended_profile"`
+	ProfileBio struct {
+		Description string       `json:"description,omitempty"`
+		Entities    UserEntities `json:"entities"`
+	} `json:"profile_bio"`
 	RelationshipPerspectives struct {
 		Following bool `json:"following"`
 	} `json:"relationship_perspectives"`
-	Legacy struct {
-		FollowRequestSent *bool        `json:"follow_request_sent"`
-		Description       string       `json:"description,omitempty"`
-		URL               string       `json:"url,omitempty"`
-		Entities          UserEntities `json:"entities"`
-		ProfileBannerURL  string       `json:"profile_banner_url,omitempty"`
-		FollowersCount    int          `json:"followers_count,omitempty"`
-		FriendsCount      int          `json:"friends_count,omitempty"`
-		MediaCount        int          `json:"media_count,omitempty"`
-		StatusesCount     int          `json:"statuses_count,omitempty"`
-	} `json:"legacy"`
-	Message  *string `json:"message"`
-	Reason   *string `json:"reason"`
-	TypeName *string `json:"__typename"`
+	FollowRequestSent bool `json:"follow_request_sent"`
+	// only set for unavailable users
+	UnavailableReason  string `json:"unavailable_reason,omitempty"`
+	UnavailableMessage struct {
+		Text string `json:"text,omitempty"`
+	} `json:"unavailable_message"`
+}
+
+// IsUnavailable returns if the user got suspended or is unavailable due to other reasons
+func (u User) IsUnavailable() bool {
+	return u.TypeName == userUnavailableType
+}
+
+// UnavailableInfo returns the reason twitter gives for unavailable users
+func (u User) UnavailableInfo() string {
+	if u.UnavailableMessage.Text != "" {
+		return u.UnavailableMessage.Text
+	}
+
+	if u.UnavailableReason != "" {
+		return u.UnavailableReason
+	}
+
+	return "unknown"
 }
 
 type UserInformation struct {
+	responseErrors
 	Data struct {
 		User struct {
 			Result User `json:"result"`
-		} `json:"user"`
+		} `json:"user_result_by_screen_name"`
 	} `json:"data"`
 }
-
-type SearchEntry = Entry[struct {
-	Item *struct {
-		Content struct {
-			Tweet struct {
-				ID          json.Number `json:"id"`
-				DisplayType string      `json:"displayType"`
-			} `json:"tweet"`
-		} `json:"content"`
-	} `json:"item"`
-	Operation *struct {
-		Cursor struct {
-			Value      string `json:"value"`
-			CursorType string `json:"cursorType"`
-		} `json:"cursor"`
-	} `json:"operation"`
-}]
-
-type WithTweetResult struct {
-	ItemType     string `json:"itemType"`
-	TweetResults struct {
-		Result *SingleTweet `json:"result"`
-	} `json:"tweet_results"`
-	TweetDisplayType string `json:"tweetDisplayType"`
-}
-
-type InstructionEntry = Entry[struct {
-	Type    string   `json:"type"`
-	Entries []*Tweet `json:"entries"`
-}]

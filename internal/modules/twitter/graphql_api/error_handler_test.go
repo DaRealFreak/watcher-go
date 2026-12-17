@@ -22,13 +22,13 @@ func TestTwitterErrorHandlerClassifies404Responses(t *testing.T) {
 	}{
 		{
 			name: "rejected transaction id",
-			uri:  "https://x.com/i/api/graphql/R0u1RWRf748KzyGBXvOYRA/SearchTimeline?variables=%7B%7D",
+			uri:  "https://api.x.com/graphql/4wKDHuoq6WAjrJg21z5VAg/SearchByRawQuery?variables=%7B%7D",
 			body: "",
 			want: SessionRefreshError{},
 		},
 		{
 			name: "unknown query id",
-			uri:  "https://x.com/i/api/graphql/AAAAAAAAAAAAAAAAAAAAAA/SearchTimeline?variables=%7B%7D",
+			uri:  "https://api.x.com/graphql/AAAAAAAAAAAAAAAAAAAAAA/SearchByRawQuery?variables=%7B%7D",
 			body: `{"message":"Query not found"}`,
 			want: QueryNotFoundError{},
 		},

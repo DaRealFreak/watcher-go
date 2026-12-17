@@ -1,12 +1,11 @@
 package graphql_api
 
 import (
-	"github.com/DaRealFreak/watcher-go/internal/modules/twitter/twitter_settings"
-	http "github.com/bogdanfinn/fhttp"
 	"os"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/DaRealFreak/watcher-go/internal/modules/twitter/twitter_settings"
+	http "github.com/bogdanfinn/fhttp"
 )
 
 // nolint: gochecknoglobals
@@ -50,8 +49,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestNewTwitterAPI(t *testing.T) {
-	res, err := twitterAPI.UserTimelineV2("2923538614", "")
-	assert.New(t).NoError(err)
-	assert.GreaterOrEqual(t, len(res.TweetEntries("2923538614")), 1)
+// requireLiveSession skips tests, which send requests to the API, if no session got configured for them
+func requireLiveSession(t *testing.T) {
+	t.Helper()
+
+	if os.Getenv("TWITTER_AUTH_COOKIE") == "" {
+		t.Skip("TWITTER_AUTH_COOKIE is not set, skipping test against the live API")
+	}
 }

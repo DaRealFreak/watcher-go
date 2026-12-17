@@ -1,18 +1,35 @@
 package graphql_api
 
 import (
-	"github.com/stretchr/testify/assert"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
-func TestTwitterGraphQlAPI_UserTimelineV2(t *testing.T) {
-	res, err := twitterAPI.UserTimelineV2("2923538614", "")
+func TestTwitterGraphQlAPI_UserMediaTimelines(t *testing.T) {
+	requireLiveSession(t)
+
+	photos, err := twitterAPI.UserPhotoTimeline("NASA", "")
 	assert.New(t).NoError(err)
-	assert.New(t).GreaterOrEqual(len(res.TweetEntries("2923538614")), 1)
+	assert.New(t).GreaterOrEqual(len(photos.TweetEntries(nasaUserID)), 1)
+
+	videos, err := twitterAPI.UserVideoTimeline("NASA", "")
+	assert.New(t).NoError(err)
+	assert.New(t).GreaterOrEqual(len(videos.TweetEntries(nasaUserID)), 1)
 }
 
 func TestTwitterGraphQlAPI_UserByUsername(t *testing.T) {
-	res, err := twitterAPI.UserByUsername("DaReaiFreak")
+	requireLiveSession(t)
+
+	res, err := twitterAPI.UserByUsername("NASA")
 	assert.New(t).NoError(err)
-	assert.New(t).Equal("2923538614", res.Data.User.Result.RestID.String())
+	assert.New(t).Equal(nasaUserID, res.Data.User.Result.RestID.String())
+}
+
+func TestTwitterGraphQlAPI_ScreenNameByUserID(t *testing.T) {
+	requireLiveSession(t)
+
+	screenName, err := twitterAPI.ScreenNameByUserID(nasaUserID)
+	assert.New(t).NoError(err)
+	assert.New(t).Equal("NASA", screenName)
 }

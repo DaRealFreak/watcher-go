@@ -1,0 +1,38 @@
+{
+ "data": {
+  "user_result_by_screen_name": {
+   "id": "VXNlclJlc3VsdHM6Mjc4MTMxMjA5Nw==",
+   "result": {
+    "__typename": "UserUnavailable",
+    "unavailable_header": {
+     "entities": [],
+     "rtl": false,
+     "text": "Age-restricted account"
+    },
+    "unavailable_message": {
+     "entities": [
+      {
+       "from_index": 134,
+       "ref": {
+        "__typename": "TimelineUrl",
+        "url": "https://x.com"
+       },
+       "to_index": 140
+      },
+      {
+       "from_index": 147,
+       "ref": {
+        "__typename": "TimelineUrl",
+        "url": "https://help.x.com/rules-and-policies/notices-on-x"
+       },
+       "to_index": 157
+      }
+     ],
+     "rtl": false,
+     "text": "Age-restricted adult content. This content might not be appropriate for people under 18 years old. To view this media, you’ll need to log in to X. Learn more"
+    },
+    "unavailable_reason": "Suspended"
+   }
+  }
+ }
+}

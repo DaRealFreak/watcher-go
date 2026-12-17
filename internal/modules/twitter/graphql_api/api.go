@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/DaRealFreak/watcher-go/internal/http/tls_session"
 	"github.com/DaRealFreak/watcher-go/internal/modules/twitter/graphql_api/x_transaction_id"
-	"github.com/DaRealFreak/watcher-go/internal/modules/twitter/graphql_api/xpff"
 	"github.com/DaRealFreak/watcher-go/internal/modules/twitter/twitter_settings"
 	"github.com/DaRealFreak/watcher-go/internal/raven"
 	http "github.com/bogdanfinn/fhttp"
@@ -30,7 +29,6 @@ const maxSessionRefreshes = 3
 type TwitterGraphQlAPI struct {
 	settings               twitter_settings.TwitterSettings
 	xTransactionIdHandler  *x_transaction_id.XTransactionIdHandler
-	xpffHandler            *xpff.Handler
 	authTokenFallbackIndex int
 	moduleKey              string
 	Session                watcherHttp.TlsClientSessionInterface
@@ -54,13 +52,34 @@ func NewTwitterAPI(moduleKey string, settings twitter_settings.TwitterSettings, 
 	}
 }
 
-// SetCookies adds the passed cookies to both sessions, the graphql and the x-transaction id session
+// cookieDomain is the domain of the session cookies, the API is on a subdomain of the web client
+const cookieDomain = ".x.com"
+
+// SetCookies adds the passed cookies to the session, which is used for the graphQL API and the x-transaction id
 func (a *TwitterGraphQlAPI) SetCookies(cookies []*http.Cookie) {
+	for _, cookie := range cookies {
+		// cookies without a domain would only be sent to x.com itself and not to the API host
+		if cookie.Domain == "" {
+			cookie.Domain = cookieDomain
+		}
+
+		if cookie.Path == "" {
+			cookie.Path = "/"
+		}
+	}
+
 	requestUrl, _ := url.Parse("https://x.com/")
 	a.Session.GetClient().SetCookies(
 		requestUrl,
 		cookies,
 	)
+}
+
+// isLoggedIn returns if the session has an auth token, which is required for most of the queries
+func (a *TwitterGraphQlAPI) isLoggedIn() bool {
+	apiURL, _ := url.Parse(apiBaseURL)
+
+	return a.cookieValue(apiURL, CookieAuth) != ""
 }
 
 // mapAPIResponse maps the API response into the passed APIResponse type.
@@ -87,7 +106,7 @@ func (a *TwitterGraphQlAPI) mapAPIResponse(res *http.Response, apiRes interface{
 	}
 
 	// unmarshal the request content into the response struct
-	if err = json.Unmarshal([]byte(content), &apiRes); err != nil {
+	if err = json.Unmarshal([]byte(content), apiRes); err != nil {
 		return err
 	}
 
@@ -99,26 +118,21 @@ func (a *TwitterGraphQlAPI) applyRateLimit() {
 	raven.CheckError(a.rateLimiter.Wait(a.ctx))
 }
 
-func (a *TwitterGraphQlAPI) handleGetRequest(apiRequestURL string, values url.Values) (*http.Response, error) {
-	requestURL, _ := url.Parse(apiRequestURL)
-	existingValues := requestURL.Query()
-
-	for key, group := range values {
-		for _, value := range group {
-			existingValues.Add(key, value)
-		}
-	}
-
-	requestURL.RawQuery = existingValues.Encode()
-
-	return a.handleRequest(requestURL.String(), func() (*http.Response, error) {
-		return a.apiGet(requestURL.String())
-	})
-}
-
 func (a *TwitterGraphQlAPI) handlePostRequest(apiRequestURL string, values url.Values) (*http.Response, error) {
 	return a.handleRequest(apiRequestURL, func() (*http.Response, error) {
 		return a.apiPost(apiRequestURL, values)
+	})
+}
+
+// handleGraphQLQuery requests the persisted query with the passed variables
+func (a *TwitterGraphQlAPI) handleGraphQLQuery(query graphQLQuery, queryVariables variables) (*http.Response, error) {
+	requestURL, err := query.url(queryVariables)
+	if err != nil {
+		return nil, err
+	}
+
+	return a.handleRequest(requestURL, func() (*http.Response, error) {
+		return a.apiGet(requestURL)
 	})
 }
 
@@ -165,21 +179,11 @@ func (a *TwitterGraphQlAPI) handleRequest(requestURL string, send func() (*http.
 
 // useFallbackAuthToken replaces the auth token of the session with the next fallback auth token
 func (a *TwitterGraphQlAPI) useFallbackAuthToken() {
-	twitterURL, _ := url.Parse("https://x.com")
-	authCookie := &http.Cookie{Name: CookieAuth}
-
-	for _, cookie := range a.Session.GetCookies(twitterURL) {
-		if cookie.Name == CookieAuth {
-			authCookie = cookie
-			break
-		}
-	}
-
-	authCookie.Value = a.settings.FallbackAuthTokens[a.authTokenFallbackIndex]
+	a.SetCookies([]*http.Cookie{{
+		Name:  CookieAuth,
+		Value: a.settings.FallbackAuthTokens[a.authTokenFallbackIndex],
+	}})
 	a.authTokenFallbackIndex++
-
-	// update cookie with new value for the session
-	a.Session.SetCookies(twitterURL, []*http.Cookie{authCookie})
 }
 
 func (a *TwitterGraphQlAPI) InitializeSession() error {

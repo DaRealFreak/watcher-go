@@ -1,7 +1,6 @@
 package graphql_api
 
 import (
-	"github.com/DaRealFreak/watcher-go/internal/modules/twitter/graphql_api/xpff"
 	http "github.com/bogdanfinn/fhttp"
 	"net/url"
 	"strings"
@@ -28,7 +27,7 @@ func (a *TwitterGraphQlAPI) apiPost(requestUrl string, values url.Values) (*http
 }
 
 func (a *TwitterGraphQlAPI) apiDo(req *http.Request) (*http.Response, error) {
-	// set static headers (User-Agent, Referer, etc.)
+	// set the headers the web client sends with its API requests
 	req.Header.Set("User-Agent", a.settings.UserAgent)
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
@@ -38,28 +37,26 @@ func (a *TwitterGraphQlAPI) apiDo(req *http.Request) (*http.Response, error) {
 		req.Header.Set("content-type", "application/json")
 	}
 
+	// the API is on a different host than the web client,
+	// so the browsers add the origin and mark the requests as same-site
 	req.Header.Set("Referer", "https://x.com/")
+	req.Header.Set("Origin", "https://x.com")
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.Header.Set("Sec-Fetch-Mode", "cors")
+	req.Header.Set("Sec-Fetch-Site", "same-site")
 
 	req.Header.Set("authorization", "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs=1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA")
 	req.Header.Set("x-twitter-auth-type", "OAuth2Session")
 	req.Header.Set("x-twitter-client-language", "en")
 	req.Header.Set("x-twitter-active-user", "yes")
 
-	// 2) Extract cookies, build the Cookie header and x-csrf-token
-	var csrfToken string
-	for _, c := range a.Session.GetClient().GetCookies(req.URL) {
-		switch c.Name {
-		case "ct0":
-			csrfToken = c.Value
-		case "guest_id":
-			if a.xpffHandler == nil {
-				a.xpffHandler = xpff.NewHandler(c.Value, a.settings.UserAgent)
-			}
-		}
+	// the web client sends the time zone of the browser
+	if a.settings.Timezone != "" {
+		req.Header.Set("timezone", a.settings.Timezone)
 	}
 
 	// set the csrf token header if available
-	if csrfToken != "" {
+	if csrfToken := a.cookieValue(req.URL, "ct0"); csrfToken != "" {
 		req.Header.Set("x-csrf-token", csrfToken)
 	}
 
@@ -72,14 +69,16 @@ func (a *TwitterGraphQlAPI) apiDo(req *http.Request) (*http.Response, error) {
 	}
 	req.Header.Set("x-client-transaction-id", txID)
 
-	// add XPFF header if available
-	if a.xpffHandler != nil {
-		xpffHdr, err := a.xpffHandler.GetXPFFHeader()
-		if err != nil {
-			return nil, err
+	return a.Session.Do(req)
+}
+
+// cookieValue returns the value of the cookie the session would send to the passed URL
+func (a *TwitterGraphQlAPI) cookieValue(requestURL *url.URL, name string) string {
+	for _, cookie := range a.Session.GetClient().GetCookies(requestURL) {
+		if cookie.Name == name {
+			return cookie.Value
 		}
-		req.Header.Set("x-xp-forwarded-for", xpffHdr)
 	}
 
-	return a.Session.Do(req)
+	return ""
 }

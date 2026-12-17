@@ -1,0 +1,34 @@
+{
+ "data": {
+  "search_by_raw_query": {
+   "id": "U2VhcmNoUXVlcnk6KGZyb206bmFzYSkgdW50aWw6MjAyNi0xMi0xOCBmaWx0ZXI6bGlua3M=",
+   "search_timeline": {
+    "id": "VGltZWxpbmU6DACKCwABAAAAKShmcm9tOm5hc2EpIHVudGlsOjIwMjYtMTItMTggZmlsdGVyOmxpbmtzCAACAAAAAQAA"
+   }
+  }
+ },
+ "errors": [
+  {
+   "extensions": {
+    "kind": "Validation",
+    "name": "InvalidArgument",
+    "source": "Client"
+   },
+   "kind": "Validation",
+   "locations": [
+    {
+     "column": 7,
+     "line": 4
+    }
+   ],
+   "message": "InvalidArgument: ProductDisabled: Closed gate stopped execution of the pipeline (MediaTabSrpDenySuspendedUsers)",
+   "name": "InvalidArgument",
+   "path": [
+    "search_by_raw_query",
+    "search_timeline",
+    "timeline"
+   ],
+   "source": "Client"
+  }
+ ]
+}

@@ -1,6 +1,7 @@
 package twitter
 
 import (
+	"errors"
 	"fmt"
 	"path"
 
@@ -19,6 +20,12 @@ func (m *twitter) processDownloadQueueGraphQL(downloadQueue []*graphql_api.Tweet
 			trackedItem.URI,
 			float64(index+1)/float64(len(downloadQueue))*100,
 		), "module", m.Key)
+
+		// the tweets of the media grids contain videos without their files
+		tweet, completeErr := m.completeTweetMedia(tweet)
+		if completeErr != nil {
+			return completeErr
+		}
 
 		downloadItems := tweet.DownloadItems()
 		for i := range downloadItems {
@@ -46,10 +53,41 @@ func (m *twitter) processDownloadQueueGraphQL(downloadQueue []*graphql_api.Tweet
 				}
 			}
 		}
-		m.DbIO.UpdateTrackedItem(trackedItem, tweet.Item.ItemContent.TweetResults.Result.TweetData().RestID.String())
+		m.DbIO.UpdateTrackedItem(trackedItem, tweet.Data().RestID.String())
 	}
 
 	return nil
+}
+
+// completeTweetMedia requests the details of tweets, which got returned with videos without their files.
+// The media grids of the web client (photo timeline, media search) contain only the previews of videos and GIFs,
+// the web client requests the details of the tweet too as soon as it gets opened
+func (m *twitter) completeTweetMedia(tweet *graphql_api.Tweet) (*graphql_api.Tweet, error) {
+	if !tweet.Data().HasIncompleteMedia() {
+		return tweet, nil
+	}
+
+	tweetID := tweet.Data().RestID.String()
+
+	status, err := m.twitterGraphQlAPI.StatusTweet(tweetID)
+	if err != nil {
+		var apiErrors graphql_api.GraphQLErrors
+		if !errors.As(err, &apiErrors) {
+			return nil, err
+		}
+
+		slog.Warn(fmt.Sprintf("unable to retrieve the details of tweet %s (%s)",
+			tweetID, err.Error()), "module", m.ModuleKey())
+	}
+
+	if detailedTweet := status.Tweet(tweetID); detailedTweet != nil && !detailedTweet.Data().HasIncompleteMedia() {
+		return detailedTweet, nil
+	}
+
+	slog.Warn(fmt.Sprintf("unable to retrieve the video files of tweet %s, skipping its videos",
+		tweetID), "module", m.ModuleKey())
+
+	return tweet, nil
 }
 
 func (m *twitter) getDownloadTag(item *models.TrackedItem, downloadItem *models.DownloadQueueItem) string {

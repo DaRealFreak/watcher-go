@@ -85,7 +85,7 @@ func (e TwitterErrorHandler) CheckResponse(response *http.Response) (err error, 
 	case 404:
 		if strings.Contains(response.Request.URL.Hostname(), ".twimg.com") {
 			return DeletedMediaError{}, true
-		} else if strings.Contains(response.Request.URL.String(), "/i/api/graphql/") {
+		} else if strings.Contains(response.Request.URL.Path, "/graphql/") {
 			// unknown query IDs are answered with {"message":"Query not found"},
 			// while requests with an invalid x-client-transaction-id get an empty response
 			body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))

@@ -1,12 +1,15 @@
 package graphql_api
 
 import (
-	"github.com/stretchr/testify/assert"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestTwitterGraphQlAPI_Search(t *testing.T) {
+	requireLiveSession(t)
+
 	untilDate := time.Date(2022, time.Month(1), 2, 0, 0, 0, 0, time.UTC)
 	res, err := twitterAPI.Search("anybrody", untilDate, "")
 	assert.New(t).NoError(err)

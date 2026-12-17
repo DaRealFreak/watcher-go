@@ -36,9 +36,9 @@ func (u User) FormatProfile() string {
 		sb.WriteString("\n")
 	}
 
-	if u.Legacy.Description != "" {
-		desc := u.Legacy.Description
-		for _, ent := range u.Legacy.Entities.Description.URLs {
+	if u.ProfileBio.Description != "" {
+		desc := u.ProfileBio.Description
+		for _, ent := range u.ProfileBio.Entities.Description.URLs {
 			if ent.URL != "" && ent.ExpandedURL != "" {
 				desc = strings.ReplaceAll(desc, ent.URL, ent.ExpandedURL)
 			}
@@ -54,10 +54,12 @@ func (u User) FormatProfile() string {
 		meta = append(meta, "Location: "+u.Location.Location)
 	}
 
-	if len(u.Legacy.Entities.URL.URLs) > 0 && u.Legacy.Entities.URL.URLs[0].DisplayURL != "" {
-		meta = append(meta, "Link: "+u.Legacy.Entities.URL.URLs[0].DisplayURL)
-	} else if u.Legacy.URL != "" {
-		meta = append(meta, "Link: "+u.Legacy.URL)
+	if len(u.ProfileBio.Entities.URL.URLs) > 0 {
+		if link := u.ProfileBio.Entities.URL.URLs[0]; link.DisplayURL != "" {
+			meta = append(meta, "Link: "+link.DisplayURL)
+		} else if link.ExpandedURL != "" {
+			meta = append(meta, "Link: "+link.ExpandedURL)
+		}
 	}
 
 	if u.LegacyExtendedProfile.Birthdate != nil {
@@ -71,10 +73,9 @@ func (u User) FormatProfile() string {
 		}
 	}
 
-	if u.Core.CreatedAt != "" {
-		if t, err := time.Parse(time.RubyDate, u.Core.CreatedAt); err == nil {
-			meta = append(meta, fmt.Sprintf("Joined: %s %d", t.Month().String(), t.Year()))
-		}
+	if u.Core.CreatedAtMs > 0 {
+		t := time.UnixMilli(u.Core.CreatedAtMs).UTC()
+		meta = append(meta, fmt.Sprintf("Joined: %s %d", t.Month().String(), t.Year()))
 	}
 
 	if len(meta) > 0 {

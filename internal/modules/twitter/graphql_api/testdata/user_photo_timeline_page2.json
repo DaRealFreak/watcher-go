@@ -1,0 +1,188 @@
+{
+ "data": {
+  "user_result_by_screen_name": {
+   "id": "VXNlclJlc3VsdHM6MTEzNDgyODI=",
+   "result": {
+    "__typename": "User",
+    "id": "VXNlcjoxMTM0ODI4Mg==",
+    "profile_user_photo_timeline": {
+     "id": "VGltZWxpbmU6CgC4AAAAAACtKToA",
+     "timeline": {
+      "id": "ProfilePhotoProduct-Timeline",
+      "instructions": [
+       {
+        "__typename": "TimelineAddToModule",
+        "module_entry_id": "profile-photo-grid-0",
+        "module_items": [
+         {
+          "entry_id": "profile-photo-grid-0-tweet-2127782287756386468",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__isTimelineTimelineItemContent": "TimelineTweet",
+            "__typename": "TimelineTweet",
+            "display_type": "MediaGrid",
+            "tweet_results": {
+             "id": "VHdlZXRSZXN1bHRzOjIxMjc3ODIyODc3NTYzODY0Njg=",
+             "rest_id": "2127782287756386468",
+             "result": {
+              "__isTweetResult": "Tweet",
+              "__typename": "Tweet",
+              "core": {
+               "user_results": {
+                "id": "VXNlclJlc3VsdHM6MTEzNDgyODI=",
+                "result": {
+                 "__typename": "User",
+                 "core": {
+                  "name": "NASA",
+                  "screen_name": "NASA"
+                 },
+                 "id": "VXNlcjoxMTM0ODI4Mg==",
+                 "identity_profile_labels_highlighted_label": {},
+                 "rest_id": "11348282",
+                 "super_follow_eligible": false,
+                 "super_followed_by": false,
+                 "super_following": false
+                }
+               }
+              },
+              "counts": {
+               "favorite_count": 1552,
+               "quote_count": 24,
+               "reply_count": 92,
+               "retweet_count": 261
+              },
+              "details": {
+               "full_text": "Celebrate a year of discovery, innovation, and exploration with our 2027 NASA Science Calendar!\n\nFeaturing imagery and stories from NASA missions, the calendar shows how our work leads to new discoveries that benefit all of humanity. Download: https://t.co/UV8H6SpDCf https://t.co/hC4xiQ75bR"
+              },
+              "edit_control": {
+               "__typename": "EditControlInitial",
+               "edit_tweet_ids": [
+                "2127782287756386468"
+               ]
+              },
+              "id": "VHdlZXQ6MjEyNzc4MjI4Nzc1NjM4NjQ2OA==",
+              "legacy": {},
+              "media_entities2": [
+               {
+                "ext_alt_text": "A stylized graphic depicting a monochrome space background with a golden ribbon-like spiral in the foreground. Golden planets, stars, and spacecraft are interspersed throughout the spiral, and it ends centered on Voyager's Golden Record. Golden text in the bottom left reads, \"2027 NASA SCIENCE,\" and the white outline of the NASA meatball logo and name are in the top left of the graphic.",
+                "id_str": "2127782280340918272",
+                "media_url_https": "https://pbs.twimg.com/media/HYdmteMXUAAHVvq.jpg",
+                "original_info": {
+                 "height": 1875,
+                 "width": 2500
+                },
+                "type": "photo"
+               }
+              ],
+              "rest_id": "2127782287756386468",
+              "views": {
+               "count": "632364"
+              }
+             }
+            }
+           }
+          }
+         },
+         {
+          "entry_id": "profile-photo-grid-0-tweet-2127445862754222188",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__isTimelineTimelineItemContent": "TimelineTweet",
+            "__typename": "TimelineTweet",
+            "display_type": "MediaGrid",
+            "tweet_results": {
+             "id": "VHdlZXRSZXN1bHRzOjIxMjc0NDU4NjI3NTQyMjIxODg=",
+             "rest_id": "2127445862754222188",
+             "result": {
+              "__isTweetResult": "Tweet",
+              "__typename": "Tweet",
+              "core": {
+               "user_results": {
+                "id": "VXNlclJlc3VsdHM6MTEzNDgyODI=",
+                "result": {
+                 "__typename": "User",
+                 "core": {
+                  "name": "NASA",
+                  "screen_name": "NASA"
+                 },
+                 "id": "VXNlcjoxMTM0ODI4Mg==",
+                 "identity_profile_labels_highlighted_label": {},
+                 "rest_id": "11348282",
+                 "super_follow_eligible": false,
+                 "super_followed_by": false,
+                 "super_following": false
+                }
+               }
+              },
+              "counts": {
+               "favorite_count": 4073,
+               "quote_count": 66,
+               "reply_count": 201,
+               "retweet_count": 646
+              },
+              "details": {
+               "full_text": "‘Tis the season of red and green decorations, and Cassiopeia A got the memo.\n\nCassiopeia A is a collection of remains from an exploded star. This image taken by @NASAWebb helps to reveal new details of this supernova remnant’s past and evolution. https://t.co/vEmwxtso5e https://t.co/fSiDjJgdTr"
+              },
+              "edit_control": {
+               "__typename": "EditControlInitial",
+               "edit_tweet_ids": [
+                "2127445862754222188"
+               ]
+              },
+              "id": "VHdlZXQ6MjEyNzQ0NTg2Mjc1NDIyMjE4OA==",
+              "legacy": {},
+              "media_entities2": [
+               {
+                "ext_alt_text": "A circular supernova remnant set against black space. There are many reddish and green filaments with smoke-like consistencies that extend from the center toward the edges of the frame. The green filaments loosely weave throughout the remnant and compose much of the outer edge, while, between the center and the edges, the red filaments are more densely packed into an irregular ring-like shape. Toward the top right and bottom left of the dense, red filaments, there are small, light blue pockets of gas and dust.",
+                "id_str": "2127445858203410432",
+                "media_url_https": "https://pbs.twimg.com/media/HYY0vIEXIAAK2ao.jpg",
+                "original_info": {
+                 "height": 1825,
+                 "width": 2000
+                },
+                "type": "photo"
+               }
+              ],
+              "rest_id": "2127445862754222188",
+              "views": {
+               "count": "706583"
+              }
+             }
+            }
+           }
+          }
+         }
+        ]
+       },
+       {
+        "__typename": "TimelineAddEntries",
+        "entries": [
+         {
+          "content": {
+           "__typename": "TimelineTimelineCursor",
+           "cursor_type": "Top",
+           "value": "DAAHCgABHZtNWxUAJxALAAIAAAATMjEyNzg1NTY4Nzk3NTc0NzY1OQgAAwAAAAEAAA"
+          },
+          "entry_id": "cursor-top-2133383902079746048",
+          "sort_index": "2133383902079746048"
+         },
+         {
+          "content": {
+           "__typename": "TimelineTimelineCursor",
+           "cursor_type": "Bottom",
+           "value": "DAAHCgABHZtNWxT___4LAAIAAAATMjEyMzA5Mjk3MjI5NjE2MzQ0MwgAAwAAAAIAAA"
+          },
+          "entry_id": "cursor-bottom-2133383902079746046",
+          "sort_index": "2133383902079746046"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

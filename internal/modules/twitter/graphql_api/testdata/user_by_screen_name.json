@@ -1,0 +1,120 @@
+{
+ "data": {
+  "user_result_by_screen_name": {
+   "id": "VXNlclJlc3VsdHM6NjM4NzM3NTk=",
+   "result": {
+    "__typename": "User",
+    "affiliates_highlighted_label": {},
+    "avatar": {
+     "image_url": "https://pbs.twimg.com/profile_images/1517584461017370624/DF3DpXUW_normal.jpg"
+    },
+    "banner": {
+     "image_url": "https://pbs.twimg.com/profile_banners/63873759/1794576446"
+    },
+    "business_account": {},
+    "can_view_expanded_profile": false,
+    "core": {
+     "created_at_ms": 1249694763000,
+     "name": "Python Software Foundation",
+     "screen_name": "ThePSF"
+    },
+    "creator_subscriptions_count": 0,
+    "grok_translated_bio_with_availability": {
+     "is_available": false
+    },
+    "has_hidden_subscriptions_on_profile": false,
+    "highlights_info": {
+     "can_highlight_tweets": true,
+     "highlighted_tweets": "4"
+    },
+    "id": "VXNlcjo2Mzg3Mzc1OQ==",
+    "identity_profile_labels_highlighted_label": {},
+    "is_profile_translatable": false,
+    "legacy": {
+     "withheld_scope": ""
+    },
+    "legacy_extended_profile": {},
+    "location": {
+     "location": "Everywhere Python is!"
+    },
+    "parody_commentary_fan_label": "None",
+    "possibly_sensitive": false,
+    "privacy": {
+     "protected": false
+    },
+    "profile_bio": {
+     "description": "The nonprofit organization behind the Python programming language. For help with Python code: https://t.co/XDHPttz2Xv\n\nOn Mastodon: @ThePSF@fosstodon.org",
+     "entities": {
+      "description": {
+       "urls": [
+        {
+         "display_url": "python.org/about/help/",
+         "expanded_url": "http://python.org/about/help/",
+         "indices": [
+          94,
+          117
+         ],
+         "url": "https://t.co/XDHPttz2Xv"
+        }
+       ]
+      },
+      "url": {
+       "urls": [
+        {
+         "display_url": "python.org/psf",
+         "expanded_url": "http://www.python.org/psf",
+         "url": "https://t.co/vqnHCy91io"
+        }
+       ]
+      }
+     }
+    },
+    "profile_description_language": "en",
+    "profile_image_shape": "Circle",
+    "profile_metadata": {
+     "profile_interstitial_type": ""
+    },
+    "relationship_counts": {
+     "followers": 693162,
+     "following": 126
+    },
+    "relationship_perspectives": {
+     "muting": false
+    },
+    "rest_id": "63873759",
+    "subscribers_count": 0,
+    "super_follow_eligible": false,
+    "tweet_counts": {
+     "media_tweets": 847,
+     "tweets": 7028
+    },
+    "user_seed_tweet_count": 0,
+    "verification": {
+     "is_blue_verified": true
+    },
+    "verification_info": {
+     "id": "VXNlclZlcmlmaWNhdGlvbkluZm86NjM4NzM3NTk=",
+     "reason": {
+      "description": {
+       "entities": [
+        {
+         "from_index": 25,
+         "ref": {
+          "__typename": "TimelineUrl",
+          "url": "https://help.twitter.com/managing-your-account/about-twitter-verified-accounts"
+         },
+         "to_index": 35
+        }
+       ],
+       "text": "This account is Premium. Learn more"
+      },
+      "verified_since_msec": "1402616707979"
+     }
+    },
+    "work_experience": {
+     "entries": []
+    }
+   }
+  }
+ }
+}

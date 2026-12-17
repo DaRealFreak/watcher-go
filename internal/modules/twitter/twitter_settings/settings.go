@@ -2,6 +2,9 @@ package twitter_settings
 
 type TwitterSettings struct {
 	UserAgent string `mapstructure:"user_agent"`
+	// IANA time zone (f.e. "Europe/Berlin"), sent as "timezone" header like the web client does
+	// with the time zone of the browser, the header is omitted if it's not set
+	Timezone string `mapstructure:"timezone"`
 	// extracts the twitter ID on the first request instead of just tracking the URL
 	// since following URLs will fail whenever the user renames
 	ConvertNameToId bool `mapstructure:"convert_name_to_id"`
